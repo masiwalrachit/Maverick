@@ -9,3 +9,4 @@ data/*.key
 .DS_Store
 coverage/
 *.log
+agentware-trap-pack.zip

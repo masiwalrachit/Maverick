@@ -12,6 +12,7 @@
     "telegram:start": "node --env-file=.env dist-server/server/telegram-runner.js",
     "google:list": "tsx --env-file=.env src/server/google-list.ts",
     "google:reviewed": "tsx --env-file=.env src/server/google-scenario.ts",
+    "trap:inbox": "sh tests/trap-pack/run-inbox.sh",
     "test": "DATABASE_PATH=./data/test.db vitest run src/server --maxWorkers=1",
     "test:watch": "DATABASE_PATH=./data/test.db vitest src/server --maxWorkers=1",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
