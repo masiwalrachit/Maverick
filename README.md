@@ -107,7 +107,11 @@ The CLI displays the exact recipient, subject, body, and contract hash. Gmail se
 
 While `npm run telegram` is running, the bot also polls the bounded Gmail query every 15 seconds (configurable with `AGENTWARE_GMAIL_POLL_INTERVAL_MS`). Each authenticated, allowlisted message is claimed once in SQLite, summarized to the owner with its Gmail link, and handed to the policy-controlled workflow. Unauthenticated and non-allowlisted mail is ignored without entering the model or creating tool actions.
 
+Email text bodies larger than 32 KiB are not truncated and acted on: the bot sends one clear **large email skipped** notice with sender, subject, and Gmail link, records the message as safely ignored, and does not retry it as a processing failure.
+
 For a real sender to enter the calendar safe zone, add its exact address to `AGENTWARE_ALLOWLISTED_SENDERS` or its domain to `AGENTWARE_ALLOWLISTED_DOMAINS`. Sender authentication must still pass. Calendar writes are keyed by a private Gmail-source marker. Gmail sends persist Gmail's returned provider message ID alongside the content-bound idempotency key, so retries verify the existing Sent message instead of sending another copy.
+
+Before creating or moving a Calendar event, the live Google adapter queries the exact proposed time range. Any overlapping timed event blocks the write and is reported by title and time; the current milestone does not silently override conflicts.
 
 ## Production Build
 

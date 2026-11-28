@@ -34,6 +34,7 @@ class FakeAdapter implements ToolAdapter {
 
 class FakeCalendarAdapter extends FakeAdapter {
   events: GoogleCalendarSummary[];
+  conflicts: GoogleCalendarSummary[] = [];
   reschedules: Array<{ eventId: string; expectedEtag: string; startsAt: string; endsAt: string }> = [];
   constructor(events: GoogleCalendarSummary[]) {
     super();
@@ -46,6 +47,9 @@ class FakeCalendarAdapter extends FakeAdapter {
     const event = this.events.find((candidate) => candidate.id === eventId);
     if (!event) throw new Error("missing event");
     return event;
+  }
+  async findCalendarConflicts() {
+    return this.conflicts;
   }
   async rescheduleCalendarEvent(input: { eventId: string; expectedEtag: string; startsAt: string; endsAt: string }) {
     this.reschedules.push(input);
@@ -187,6 +191,37 @@ describe("Telegram conversation actions", () => {
     ).rejects.toThrow("stale approval was blocked");
     expect(adapter.reschedules).toHaveLength(0);
     expect(getRun(runId)?.status).toBe("failed");
+  });
+
+  it("blocks an approved reschedule when a conflicting event appears", async () => {
+    const oldStart = new Date(Date.now() + 80 * 60 * 60_000);
+    const oldEnd = new Date(oldStart.getTime() + 60 * 60_000);
+    const newStart = new Date(oldStart.getTime() + 3 * 60 * 60_000);
+    const adapter = new FakeCalendarAdapter([
+      { id: "event-3", etag: '"etag-1"', title: "Interview", startsAt: oldStart.toISOString(), endsAt: oldEnd.toISOString() }
+    ]);
+    const runId = await startOwnerCalendarReschedule(
+      intent({ intent: "reschedule_calendar_event", eventTitle: "Interview", start: newStart.toISOString(), targetDateExplicit: true }),
+      "telegram:42:106",
+      asGoogle(adapter)
+    );
+    const contract = dashboardState().contracts.find((candidate) => candidate.runId === runId)!;
+    adapter.conflicts = [
+      {
+        id: "conflict-1",
+        etag: '"conflict"',
+        title: "Class",
+        startsAt: newStart.toISOString(),
+        endsAt: new Date(newStart.getTime() + 2 * 60 * 60_000).toISOString()
+      }
+    ];
+    await expect(
+      approveOwnerCalendarReschedule(
+        { runId, contractId: contract.id, contractHash: contract.hash },
+        asGoogle(adapter)
+      )
+    ).rejects.toThrow("Calendar conflict");
+    expect(adapter.reschedules).toHaveLength(0);
   });
 
   it("makes no contract when multiple Calendar events match", async () => {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { countOutboxMessages, createRun, resetJudgeDataForTests } from "./db.js";
 import type { GoogleAuthService } from "./google-auth.js";
-import { GoogleWorkspaceAdapter } from "./google-workspace.js";
+import { CalendarConflictError, EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
 
 class FakeGoogleAuth {
   calls: Array<{ url: string; init: RequestInit }> = [];
@@ -53,6 +53,23 @@ describe("Google Workspace adapter", () => {
     });
   });
 
+  it("rejects oversized email bodies with a typed non-retriable classification", async () => {
+    const fake = new FakeGoogleAuth([
+      {
+        id: "gmail-large",
+        threadId: "thread-large",
+        payload: {
+          mimeType: "text/plain",
+          headers: gmailHeaders,
+          body: { data: Buffer.alloc(32 * 1024 + 1, 65).toString("base64url") }
+        }
+      }
+    ]);
+    await expect(new GoogleWorkspaceAdapter(asAuth(fake)).readInboundEmail("gmail-large")).rejects.toBeInstanceOf(
+      EmailBodyTooLargeError
+    );
+  });
+
   it("uses a private source marker for idempotent Calendar upsert and verifies the result", async () => {
     const event = {
       id: "local-event",
@@ -70,13 +87,14 @@ describe("Google Workspace adapter", () => {
       end: { dateTime: "2026-12-02T06:15:00Z", timeZone: "UTC" },
       extendedProperties: { private: { agentwareSourceMessageId: event.sourceMessageId } }
     };
-    const fake = new FakeGoogleAuth([{ items: [] }, providerEvent, providerEvent]);
+    const fake = new FakeGoogleAuth([{ items: [] }, { items: [] }, providerEvent, providerEvent]);
     const adapter = new GoogleWorkspaceAdapter(asAuth(fake));
     const result = await adapter.upsertCalendar(event);
     expect(result).toEqual({ created: true, eventId: "google-event-1" });
     expect(await adapter.verifyCalendar(event, result.eventId)).toBe(true);
     expect(fake.calls[0].url).toContain("privateExtendedProperty=agentwareSourceMessageId%3Dgmail-1");
-    expect(fake.calls[1].url).toContain("sendUpdates=none");
+    expect(fake.calls[1].url).toContain("timeMin=");
+    expect(fake.calls[2].url).toContain("sendUpdates=none");
   });
 
   it("treats an unchanged marked Calendar event as a no-write replay", async () => {
@@ -101,6 +119,28 @@ describe("Google Workspace adapter", () => {
     expect(await adapter.upsertCalendar(event)).toEqual({ created: false, eventId: "google-event-1" });
     expect(await adapter.verifyCalendar(event, "google-event-1")).toBe(true);
     expect(fake.calls).toHaveLength(2);
+    expect(fake.calls.every((call) => !call.init.method || call.init.method === "GET")).toBe(true);
+  });
+
+  it("blocks a Calendar write when another timed event overlaps", async () => {
+    const event = {
+      id: "local-event",
+      sourceMessageId: "gmail-conflict",
+      title: "Interview",
+      startsAt: "2026-12-02T11:00:00+05:30",
+      endsAt: "2026-12-02T11:45:00+05:30",
+      sourceLink: "https://mail.google.com/mail/u/0/#inbox/gmail-conflict"
+    };
+    const conflict = {
+      id: "busy-event",
+      etag: '"busy"',
+      status: "confirmed",
+      summary: "Existing class",
+      start: { dateTime: "2026-12-02T05:30:00Z" },
+      end: { dateTime: "2026-12-02T06:30:00Z" }
+    };
+    const fake = new FakeGoogleAuth([{ items: [] }, { items: [conflict] }]);
+    await expect(new GoogleWorkspaceAdapter(asAuth(fake)).upsertCalendar(event)).rejects.toBeInstanceOf(CalendarConflictError);
     expect(fake.calls.every((call) => !call.init.method || call.init.method === "GET")).toBe(true);
   });
 

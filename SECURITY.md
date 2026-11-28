@@ -21,12 +21,14 @@ Trust boundaries exist between external content and structured extraction, model
 - Autonomous sends are limited to owner-created deterministic templates, allowlisted recipients or domains, verified structured variables, and explicit expiry and use limits.
 - Deletion, bulk forwarding, permission changes, arbitrary recipients, purchases, and arbitrary command execution are blocked.
 - Calendar mutations are restricted to the configured user-owned calendar and must be idempotent.
+- Calendar writes query the proposed time range first and fail closed when another timed event overlaps.
 - Duplicate triggers, retries, and approval requests cannot produce duplicate external actions.
 - The global halt state is persistent. No new action or retry begins while halted, and every tool boundary checks cancellation before and after execution.
 - Secrets and OAuth tokens never enter model prompts, client responses, logs, traces, or version control.
 - Audit events are append-only, hash-linked, sanitized, and sufficient to reconstruct policy, approval, execution, verification, failure, and cancellation decisions.
 - Validation failures and ambiguous identity, date, recipient, or action data fail closed.
 - Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
+- Email bodies larger than 32 KiB are classified as non-actionable and notified once; they are never silently truncated into an action proposal.
 - Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
 - Telegram control requires both the configured chat ID and sender user ID. A stop is immediate and persistent; resume requires a separate short-lived confirmation token that is invalidated after one attempt or any new stop.
 - Pending approvals survive worker restart, but the exact contract hash and owner identity are rechecked before execution.

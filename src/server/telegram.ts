@@ -13,7 +13,7 @@ import {
   updateGmailNotification
 } from "./db.js";
 import { approveContract, rejectContract, startRun } from "./workflow.js";
-import { GoogleWorkspaceAdapter } from "./google-workspace.js";
+import { EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
 import type { InboundEmail } from "./email.js";
 import { isSenderAllowlisted } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
@@ -291,6 +291,20 @@ export class TelegramController {
         updateGmailNotification(message.id, "started", runId);
         void this.watchRun(runId);
       } catch (error) {
+        if (error instanceof EmailBodyTooLargeError) {
+          updateGmailNotification(message.id, "ignored");
+          await this.transport.sendMessage(
+            this.ownerChatId,
+            [
+              "Large email detected — automatic actions skipped",
+              `From: ${message.sender}`,
+              `Subject: ${message.subject}`,
+              "Reason: the text body exceeds the safe 32 KiB extraction limit.",
+              `Open mail: https://mail.google.com/mail/u/0/#inbox/${message.id}`
+            ].join("\n")
+          );
+          continue;
+        }
         updateGmailNotification(message.id, "failed");
         await this.transport.sendMessage(
           this.ownerChatId,

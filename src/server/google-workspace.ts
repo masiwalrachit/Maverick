@@ -9,6 +9,25 @@ import type { MailToolAction, ToolAdapter } from "./tool-adapters.js";
 const MAX_GOOGLE_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_EMAIL_BODY_BYTES = 32 * 1024;
 
+export class EmailBodyTooLargeError extends Error {
+  constructor() {
+    super("Email body exceeded the 32 KiB extraction limit");
+    this.name = "EmailBodyTooLargeError";
+  }
+}
+
+export class CalendarConflictError extends Error {
+  constructor(readonly conflicts: GoogleCalendarSummary[]) {
+    const first = conflicts[0];
+    super(
+      first
+        ? `Calendar conflict with “${first.title}” (${first.startsAt} → ${first.endsAt})`
+        : "Calendar conflict detected"
+    );
+    this.name = "CalendarConflictError";
+  }
+}
+
 const messageRefSchema = z.object({ id: z.string(), threadId: z.string().optional() });
 const messageListSchema = z.object({ messages: z.array(messageRefSchema).optional() });
 const headerSchema = z.object({ name: z.string(), value: z.string() });
@@ -66,7 +85,7 @@ function header(headers: Array<{ name: string; value: string }> | undefined, nam
 
 function decodeBase64Url(data: string): string {
   const decoded = Buffer.from(data, "base64url");
-  if (decoded.length > MAX_EMAIL_BODY_BYTES) throw new Error("Email body exceeded the 32 KiB extraction limit");
+  if (decoded.length > MAX_EMAIL_BODY_BYTES) throw new EmailBodyTooLargeError();
   return decoded.toString("utf8");
 }
 
@@ -232,6 +251,43 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     return events.filter((event) => event.title.toLocaleLowerCase().replace(/\s+/g, " ").includes(normalizedQuery));
   }
 
+  async findCalendarConflicts(
+    startsAt: string,
+    endsAt: string,
+    excludeEventId?: string,
+    signal?: AbortSignal
+  ): Promise<GoogleCalendarSummary[]> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const params = new URLSearchParams({
+      timeMin: new Date(startsAt).toISOString(),
+      timeMax: new Date(endsAt).toISOString(),
+      maxResults: "20",
+      singleEvents: "true",
+      orderBy: "startTime",
+      showDeleted: "false"
+    });
+    const response = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${params}`,
+      { signal }
+    );
+    return (calendarListSchema.parse(await parseGoogleJson(response)).items ?? [])
+      .filter(
+        (event) =>
+          event.id !== excludeEventId &&
+          event.status !== "cancelled" &&
+          event.etag &&
+          event.start?.dateTime &&
+          event.end?.dateTime
+      )
+      .map((event) => ({
+        id: event.id,
+        etag: event.etag!,
+        title: event.summary ?? "(untitled event)",
+        startsAt: event.start!.dateTime!,
+        endsAt: event.end!.dateTime!
+      }));
+  }
+
   async getCalendarEvent(eventId: string, signal?: AbortSignal): Promise<GoogleCalendarSummary> {
     const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
     const response = await this.auth.fetch(
@@ -313,6 +369,8 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       if (unchanged) {
         providerEvent = existing;
       } else {
+        const conflicts = await this.findCalendarConflicts(event.startsAt, event.endsAt, existing.id, signal);
+        if (conflicts.length) throw new CalendarConflictError(conflicts);
         const response = await this.auth.fetch(
           `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(existing.id)}?sendUpdates=none`,
           { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }
@@ -320,6 +378,8 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
         providerEvent = calendarEventSchema.parse(await parseGoogleJson(response));
       }
     } else {
+      const conflicts = await this.findCalendarConflicts(event.startsAt, event.endsAt, undefined, signal);
+      if (conflicts.length) throw new CalendarConflictError(conflicts);
       const response = await this.auth.fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?sendUpdates=none`,
         { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }

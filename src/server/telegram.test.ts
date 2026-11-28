@@ -12,6 +12,7 @@ import { startRun } from "./workflow.js";
 import type { InboundEmail } from "./email.js";
 import type { GmailInboxSource } from "./telegram.js";
 import type { ConversationParser } from "./conversation.js";
+import { EmailBodyTooLargeError } from "./google-workspace.js";
 
 class FakeTelegram implements TelegramTransport {
   messages: Array<{ chatId: string; text: string; replyMarkup?: InlineKeyboardMarkup }> = [];
@@ -50,6 +51,12 @@ class FakeGmail implements GmailInboxSource {
   }
   async verifyMail() {
     return true;
+  }
+}
+
+class LargeGmail extends FakeGmail {
+  async readInboundEmail(): Promise<InboundEmail> {
+    throw new EmailBodyTooLargeError();
   }
 }
 
@@ -142,6 +149,17 @@ describe("Telegram owner channel", () => {
     await controller.scanGmailInbox(new FakeGmail(gmailEmail(false)));
     expect(started).toBe(false);
     expect(transport.messages).toHaveLength(0);
+  });
+
+  it("turns an oversized email into a one-time safe skip notice instead of a retried failure", async () => {
+    const transport = new FakeTelegram();
+    const controller = new TelegramController(transport, "42");
+    const gmail = new LargeGmail(gmailEmail());
+    await controller.scanGmailInbox(gmail);
+    await controller.scanGmailInbox(gmail);
+    expect(transport.messages).toHaveLength(1);
+    expect(transport.messages[0].text).toContain("Large email detected");
+    expect(transport.messages[0].text).toContain("automatic actions skipped");
   });
 
   it("parses owner commands including plain stop and addressed commands", () => {

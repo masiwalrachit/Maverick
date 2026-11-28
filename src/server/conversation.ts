@@ -436,6 +436,16 @@ export async function approveOwnerCalendarReschedule(
       ) {
         throw new Error("Calendar event changed after approval was requested; stale approval was blocked");
       }
+      const conflicts = await adapter.findCalendarConflicts(
+        exact.after.startsAt,
+        exact.after.endsAt,
+        exact.eventId,
+        signal
+      );
+      if (conflicts.length) {
+        const conflict = conflicts[0];
+        throw new Error(`Calendar conflict with “${conflict.title}” (${conflict.startsAt} → ${conflict.endsAt})`);
+      }
       await adapter.rescheduleCalendarEvent({
         eventId: exact.eventId,
         expectedEtag: exact.before.etag,
