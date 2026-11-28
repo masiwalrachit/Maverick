@@ -17,6 +17,7 @@ import { hashObject } from "./hash.js";
 import { OllamaExtractor } from "./ollama.js";
 import { authorizeCalendarUpdate, authorizeEmailSend, type ExtractedEmail } from "./policy.js";
 import { mockToolAdapter, resolveToolAdapter, type ToolAdapter } from "./tool-adapters.js";
+import { getRunCancellationSignal, registerRunCancellation, releaseRunCancellation } from "./run-cancellation.js";
 
 class CancelledError extends Error {}
 
@@ -104,6 +105,7 @@ export function startRun(scenario: Scenario, options: WorkflowOptions = {}): str
   const inboundEmail = options.inboundEmail ?? seededEmail(scenario);
   const toolAdapter = options.toolAdapter ?? mockToolAdapter;
   runStepDelays.set(runId, options.stepDelayMs ?? 550);
+  registerRunCancellation(runId);
   createRun(runId, scenario);
   appendAudit(runId, "run.created", {
     scenario,
@@ -142,7 +144,10 @@ async function executeRun(
     appendAudit(runId, "model.extraction.started", { extractor: extractor.name, schema: "email-extraction-v1" });
     let modelFacts;
     try {
-      modelFacts = await extractor.extract(inbound, { timeoutMs: extractionTimeoutMs });
+      modelFacts = await extractor.extract(inbound, {
+        timeoutMs: extractionTimeoutMs,
+        signal: getRunCancellationSignal(runId)
+      });
     } catch (error) {
       appendAudit(runId, "model.extraction.failed", {
         extractor: extractor.name,
@@ -227,9 +232,10 @@ async function executeRun(
     appendAudit(runId, "policy.calendar", { phase: "pre_execution", ...executionDecision });
     if (!executionDecision.allowed) throw new Error("Calendar policy changed before execution");
     ensureActive(runId);
-    const calendarResult = await toolAdapter.upsertCalendar(event);
+    const cancellationSignal = getRunCancellationSignal(runId);
+    const calendarResult = await toolAdapter.upsertCalendar(event, cancellationSignal);
     ensureActive(runId);
-    const calendarVerified = await toolAdapter.verifyCalendar(event, calendarResult.eventId);
+    const calendarVerified = await toolAdapter.verifyCalendar(event, calendarResult.eventId, cancellationSignal);
     if (!calendarVerified) throw new Error("Calendar verification failed after upsert");
     updateContractStatus(calendarContract.id, "executed");
     appendAudit(runId, "tool.calendar.completed", {
@@ -308,9 +314,11 @@ async function executeRun(
 
     await sendAuthorizedMessage(emailContract);
   } catch (error) {
-    if (error instanceof CancelledError) {
+    if (error instanceof CancelledError || isHalted() || (error instanceof Error && error.name === "AbortError")) {
       updateRun(runId, "cancelled", "Cancelled before the next tool boundary");
-      appendAudit(runId, "run.cancelled", { reason: error.message });
+      appendAudit(runId, "run.cancelled", {
+        reason: error instanceof Error ? error.message : "Global kill switch activated"
+      });
       return;
     }
     const message = error instanceof Error ? error.message : "Unknown workflow failure";
@@ -322,7 +330,10 @@ async function executeRun(
     });
   } finally {
     const run = getRun(runId);
-    if (run && TERMINAL.has(run.status)) runStepDelays.delete(runId);
+    if (run && TERMINAL.has(run.status)) {
+      runStepDelays.delete(runId);
+      releaseRunCancellation(runId);
+    }
   }
 }
 
@@ -378,9 +389,10 @@ async function sendAuthorizedMessage(contract: ActionContract): Promise<void> {
     ...(exact.threadId ? { threadId: exact.threadId } : {}),
     ...(exact.inReplyTo ? { inReplyTo: exact.inReplyTo } : {})
   };
-  const sendResult = await toolAdapter.sendMail(mailAction);
+  const cancellationSignal = getRunCancellationSignal(current.runId);
+  const sendResult = await toolAdapter.sendMail(mailAction, cancellationSignal);
   ensureActive(current.runId);
-  const mailVerified = await toolAdapter.verifyMail(mailAction, sendResult.messageId);
+  const mailVerified = await toolAdapter.verifyMail(mailAction, sendResult.messageId, cancellationSignal);
   if (!mailVerified) throw new Error("Mail verification failed after send");
   updateContractStatus(current.id, "executed");
   appendAudit(current.runId, "tool.mail.completed", {
@@ -397,6 +409,7 @@ async function sendAuthorizedMessage(contract: ActionContract): Promise<void> {
   });
   appendAudit(current.runId, "run.completed", { verified: true, messageSent: sendResult.sent });
   runStepDelays.delete(current.runId);
+  releaseRunCancellation(current.runId);
 }
 
 export async function approveContract(input: {
@@ -445,6 +458,7 @@ export function rejectContract(input: {
     contractHash: contract.hash,
     reason: input.reason
   });
+  releaseRunCancellation(run.id);
 }
 
 export async function resumeApprovedContract(input: {
@@ -462,6 +476,12 @@ export async function resumeApprovedContract(input: {
   try {
     await sendAuthorizedMessage(contract);
   } catch (error) {
+    if (isHalted() || (error instanceof Error && error.name === "AbortError")) {
+      updateRun(run.id, "cancelled", "Cancelled by global kill switch");
+      appendAudit(run.id, "run.cancelled", { reason: "Global kill switch interrupted approved send" });
+      releaseRunCancellation(run.id);
+      throw error;
+    }
     const message = error instanceof Error ? error.message : "Unknown approved-send failure";
     updateRun(run.id, "failed", "Approved send failed", { error: message });
     appendAudit(run.id, "run.failed", {
@@ -470,6 +490,7 @@ export async function resumeApprovedContract(input: {
       failedClosed: true,
       approvalPreserved: true
     });
+    releaseRunCancellation(run.id);
     throw error;
   }
 }

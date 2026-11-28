@@ -29,8 +29,11 @@ Trust boundaries exist between external content and structured extraction, model
 - Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
 - Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
 - Telegram control requires both the configured chat ID and sender user ID. A stop is immediate and persistent; resume requires a separate short-lived confirmation token that is invalidated after one attempt or any new stop.
+- Pending approvals survive worker restart, but the exact contract hash and owner identity are rechecked before execution.
+- The global kill switch aborts registered model and provider requests in flight; owner-control updates are dispatched independently of long-running actions.
+- Automatic transient retries are bounded and restricted to read-only Google requests. External mutations are not blindly replayed.
 - Google OAuth authorization uses PKCE and one-time expiring state. Tokens are AES-256-GCM encrypted at rest with a separate mode-0600 key and never enter model prompts, client responses, traces, or logs.
-- Real Gmail sending uses a deterministic RFC Message-ID and searches Sent before retry. Real Calendar changes use a private source-message marker. Provider state is read back and verified after each write.
+- Real Gmail sending stores Gmail's returned provider message ID with a content-bound idempotency key. Real Calendar changes use a private source-message marker or an exact ETag-bound contract. Provider state is read back and verified after each write.
 
 ## Reportable Findings and Severity Context
 
@@ -47,4 +50,4 @@ Authorization bypass, unintended external communication, cross-account access, s
 
 ## Known Limitations and Compensating Controls
 
-The first milestone uses local SQLite and in-process workers for a single-user judge environment. Process-level multi-instance coordination is not yet supported; the deployment will run one worker instance. Real connectors remain disabled until their scopes, token storage, and webhook verification are implemented and tested. Judge mode uses the same adapter interfaces and policy engine as production connectors so it does not bypass authorization logic.
+The hackathon build uses local SQLite and in-process workers for a single-user judge environment. Process-level multi-instance coordination is not supported; the deployment must run one worker instance. Gmail detection uses bounded polling rather than Google push notifications. Judge mode uses the same adapter interfaces and policy engine as the live Google connectors so it does not bypass authorization logic.

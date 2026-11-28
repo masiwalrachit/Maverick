@@ -55,4 +55,30 @@ describe("Google OAuth and encrypted token vault", () => {
     await expect(service.exchangeCallback("authorization-code", state)).rejects.toThrow("invalid, expired, or already used");
     vi.unstubAllGlobals();
   });
+
+  it("retries bounded transient failures only for read-only Google requests", async () => {
+    const vault = new GoogleTokenVault(Buffer.alloc(32, 5));
+    vault.save({
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      expiresAt: Date.now() + 60 * 60_000,
+      scope: GOOGLE_SCOPES.join(" "),
+      tokenType: "Bearer"
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("temporary", { status: 503, headers: { "retry-after": "0" } }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await new GoogleAuthService(vault).fetch("https://www.googleapis.com/example");
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response("temporary", { status: 503 }));
+    const writeResponse = await new GoogleAuthService(vault).fetch("https://www.googleapis.com/example", { method: "POST" });
+    expect(writeResponse.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
 });

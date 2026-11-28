@@ -4,6 +4,7 @@ import {
   claimGmailNotification,
   dashboardState,
   getRun,
+  getPendingApprovalRunIds,
   getTelegramUpdateOffset,
   isHalted,
   markTelegramContractNotified,
@@ -195,6 +196,12 @@ export class TelegramController {
       return;
     }
     await this.handleCallback(callback);
+  }
+
+  async recoverPendingApprovals(): Promise<number> {
+    const runIds = getPendingApprovalRunIds();
+    for (const runId of runIds) await this.watchRun(runId);
+    return runIds.length;
   }
 
   private async handleConversation(text: string, messageId: number): Promise<void> {
@@ -529,11 +536,10 @@ export async function runTelegramPolling(
     try {
       const updates = await transport.getUpdates(getTelegramUpdateOffset(), signal);
       for (const update of updates.sort((left, right) => left.update_id - right.update_id)) {
-        try {
-          await controller.handleUpdate(update);
-        } finally {
-          setTelegramUpdateOffset(update.update_id + 1);
-        }
+        setTelegramUpdateOffset(update.update_id + 1);
+        void controller.handleUpdate(update).catch((error) => {
+          console.error(`Telegram update ${update.update_id} failed: ${error instanceof Error ? error.message : "unknown error"}`);
+        });
       }
       retryDelayMs = 1_000;
     } catch (error) {

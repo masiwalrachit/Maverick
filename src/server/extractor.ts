@@ -17,6 +17,7 @@ export type ModelExtraction = z.infer<typeof modelExtractionSchema>;
 
 export interface ExtractionContext {
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface EmailExtractor {

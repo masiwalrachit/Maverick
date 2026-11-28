@@ -430,6 +430,16 @@ export function markTelegramContractNotified(contractId: string, chatId: string)
   return Number(result.changes) === 1;
 }
 
+export function getPendingApprovalRunIds(): string[] {
+  return (
+    db
+      .prepare(
+        "SELECT DISTINCT r.id FROM runs r JOIN action_contracts c ON c.run_id = r.id WHERE r.status = 'waiting_approval' AND c.status = 'pending_approval' ORDER BY r.created_at"
+      )
+      .all() as Array<{ id: string }>
+  ).map((row) => row.id);
+}
+
 export function claimGmailNotification(messageId: string): boolean {
   const now = new Date().toISOString();
   const result = db

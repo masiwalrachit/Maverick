@@ -158,7 +158,7 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     return summaries;
   }
 
-  private async getGmailMessage(id: string, format: "full" | "metadata") {
+  private async getGmailMessage(id: string, format: "full" | "metadata", signal?: AbortSignal) {
     const params = new URLSearchParams({ format });
     if (format === "metadata") {
       params.append("metadataHeaders", "From");
@@ -169,7 +169,8 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       params.append("metadataHeaders", "ARC-Authentication-Results");
     }
     const response = await this.auth.fetch(
-      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?${params}`
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?${params}`,
+      { signal }
     );
     return gmailMessageSchema.parse(await parseGoogleJson(response));
   }
@@ -231,10 +232,11 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     return events.filter((event) => event.title.toLocaleLowerCase().replace(/\s+/g, " ").includes(normalizedQuery));
   }
 
-  async getCalendarEvent(eventId: string): Promise<GoogleCalendarSummary> {
+  async getCalendarEvent(eventId: string, signal?: AbortSignal): Promise<GoogleCalendarSummary> {
     const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
     const response = await this.auth.fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`,
+      { signal }
     );
     const event = calendarEventSchema.parse(await parseGoogleJson(response));
     if (event.status === "cancelled" || !event.etag || !event.start?.dateTime || !event.end?.dateTime) {
@@ -254,13 +256,14 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     expectedEtag: string;
     startsAt: string;
     endsAt: string;
-  }): Promise<GoogleCalendarSummary> {
+  }, signal?: AbortSignal): Promise<GoogleCalendarSummary> {
     const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
     const response = await this.auth.fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(input.eventId)}?sendUpdates=none`,
       {
         method: "PATCH",
         headers: { "content-type": "application/json", "if-match": input.expectedEtag },
+        signal,
         body: JSON.stringify({
           start: { dateTime: input.startsAt },
           end: { dateTime: input.endsAt }
@@ -278,17 +281,18 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     };
   }
 
-  async verifyCalendarReschedule(eventId: string, startsAt: string, endsAt: string): Promise<boolean> {
-    const event = await this.getCalendarEvent(eventId);
+  async verifyCalendarReschedule(eventId: string, startsAt: string, endsAt: string, signal?: AbortSignal): Promise<boolean> {
+    const event = await this.getCalendarEvent(eventId, signal);
     return sameInstant(event.startsAt, startsAt) && sameInstant(event.endsAt, endsAt);
   }
 
-  async upsertCalendar(event: CalendarEventRecord): Promise<{ created: boolean; eventId: string }> {
+  async upsertCalendar(event: CalendarEventRecord, signal?: AbortSignal): Promise<{ created: boolean; eventId: string }> {
     const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
     const marker = `agentwareSourceMessageId=${event.sourceMessageId}`;
     const listParams = new URLSearchParams({ privateExtendedProperty: marker, maxResults: "2", showDeleted: "false" });
     const listed = await this.auth.fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${listParams}`
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${listParams}`,
+      { signal }
     );
     const existing = calendarListSchema.parse(await parseGoogleJson(listed)).items?.[0];
     const body = {
@@ -311,14 +315,14 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       } else {
         const response = await this.auth.fetch(
           `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(existing.id)}?sendUpdates=none`,
-          { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+          { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }
         );
         providerEvent = calendarEventSchema.parse(await parseGoogleJson(response));
       }
     } else {
       const response = await this.auth.fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?sendUpdates=none`,
-        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }
       );
       providerEvent = calendarEventSchema.parse(await parseGoogleJson(response));
     }
@@ -326,10 +330,11 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     return { created: !existing, eventId: providerEvent.id };
   }
 
-  async verifyCalendar(event: CalendarEventRecord, eventId: string): Promise<boolean> {
+  async verifyCalendar(event: CalendarEventRecord, eventId: string, signal?: AbortSignal): Promise<boolean> {
     const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
     const response = await this.auth.fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`,
+      { signal }
     );
     const persisted = calendarEventSchema.parse(await parseGoogleJson(response));
     return (
@@ -341,14 +346,14 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     );
   }
 
-  async sendMail(action: MailToolAction): Promise<{ sent: boolean; messageId: string }> {
+  async sendMail(action: MailToolAction, signal?: AbortSignal): Promise<{ sent: boolean; messageId: string }> {
     const rfc822MessageId = `<agentware.${action.idempotencyKey}@agentware.local>`;
     const localRecord = getOutboxMessageByIdempotencyKey(action.idempotencyKey);
     if (localRecord?.providerMessageId) {
       return { sent: false, messageId: localRecord.providerMessageId };
     }
     const query = new URLSearchParams({ q: `in:sent rfc822msgid:${rfc822MessageId}`, maxResults: "2" });
-    const search = await this.auth.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${query}`);
+    const search = await this.auth.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${query}`, { signal });
     const existing = messageListSchema.parse(await parseGoogleJson(search)).messages?.[0];
     if (existing) {
       createOutboxMessage({
@@ -366,6 +371,7 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     const response = await this.auth.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",
       headers: { "content-type": "application/json" },
+      signal,
       body: JSON.stringify({ raw, ...(action.threadId ? { threadId: action.threadId } : {}) })
     });
     const sent = messageRefSchema.parse(await parseGoogleJson(response));
@@ -381,8 +387,8 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     return { sent: true, messageId: sent.id };
   }
 
-  async verifyMail(action: MailToolAction, messageId: string): Promise<boolean> {
-    const message = await this.getGmailMessage(messageId, "full");
+  async verifyMail(action: MailToolAction, messageId: string, signal?: AbortSignal): Promise<boolean> {
+    const message = await this.getGmailMessage(messageId, "full", signal);
     const to = header(message.payload.headers, "To")?.toLowerCase();
     const subject = header(message.payload.headers, "Subject");
     const body = plainText(message.payload);

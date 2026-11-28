@@ -15,6 +15,7 @@ import { hashObject } from "./hash.js";
 import { authorizeEmailSend } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
 import type { GoogleWorkspaceAdapter } from "./google-workspace.js";
+import { getRunCancellationSignal, registerRunCancellation, releaseRunCancellation } from "./run-cancellation.js";
 
 const nullableText = (maximum: number) =>
   z.preprocess((value) => (value === "" ? null : value), z.string().max(maximum).nullable());
@@ -200,6 +201,7 @@ export async function startOwnerCalendarCreate(
   if (isHalted()) throw new Error("The system is halted");
   const exact = validateCalendarIntent(intent);
   const runId = randomUUID();
+  registerRunCancellation(runId);
   createRun(runId, "telegram_command");
   appendAudit(runId, "run.created", { actor: "telegram-owner", provider: adapter.name, scenario: "telegram_command" });
   const event: CalendarEventRecord = {
@@ -230,8 +232,9 @@ export async function startOwnerCalendarCreate(
   updateRun(runId, "running", "Creating owner-requested calendar event");
   try {
     if (isHalted()) throw new Error("The system was halted before Calendar execution");
-    const result = await adapter.upsertCalendar(event);
-    if (!(await adapter.verifyCalendar(event, result.eventId))) throw new Error("Calendar verification failed");
+    const signal = getRunCancellationSignal(runId);
+    const result = await adapter.upsertCalendar(event, signal);
+    if (!(await adapter.verifyCalendar(event, result.eventId, signal))) throw new Error("Calendar verification failed");
     updateContractStatus(contractId, "executed");
     appendAudit(runId, "tool.calendar.completed", {
       contractHash,
@@ -244,10 +247,17 @@ export async function startOwnerCalendarCreate(
     });
     appendAudit(runId, "run.completed", { verified: true });
   } catch (error) {
+    if (isHalted() || (error instanceof Error && error.name === "AbortError")) {
+      updateRun(runId, "cancelled", "Cancelled by global kill switch");
+      appendAudit(runId, "run.cancelled", { reason: "Global kill switch interrupted Calendar creation" });
+      releaseRunCancellation(runId);
+      return runId;
+    }
     const message = error instanceof Error ? error.message : "Unknown Calendar failure";
     updateRun(runId, "failed", "Calendar command failed", { error: message });
     appendAudit(runId, "run.failed", { error: message, failedClosed: true });
   }
+  releaseRunCancellation(runId);
   return runId;
 }
 
@@ -256,6 +266,7 @@ export function startOwnerEmailDraft(intent: ConversationIntent, sourceMessageId
   if (intent.ambiguities.length) throw new Error(`I need clarification: ${intent.ambiguities[0]}`);
   if (!intent.recipient || !intent.subject || !intent.body) throw new Error("Recipient email, subject, and body are required");
   const runId = randomUUID();
+  registerRunCancellation(runId);
   createRun(runId, "telegram_command");
   appendAudit(runId, "run.created", { actor: "telegram-owner", provider: "google", scenario: "telegram_command" });
   const decision = authorizeEmailSend({
@@ -350,6 +361,7 @@ export async function startOwnerCalendarReschedule(
   }
 
   const runId = randomUUID();
+  registerRunCancellation(runId);
   createRun(runId, "telegram_command");
   appendAudit(runId, "run.created", { actor: "telegram-owner", provider: "google", scenario: "telegram_command" });
   appendAudit(runId, "calendar.match", {
@@ -413,7 +425,8 @@ export async function approveOwnerCalendarReschedule(
   appendAudit(run.id, "approval.granted", { contractId: contract.id, contractHash: contract.hash, actor: "telegram-owner" });
   try {
     if (isHalted()) throw new Error("The system was halted before Calendar execution");
-    const current = await adapter.getCalendarEvent(exact.eventId);
+    const signal = getRunCancellationSignal(run.id);
+    const current = await adapter.getCalendarEvent(exact.eventId, signal);
     const alreadyApplied = sameInstant(current.startsAt, exact.after.startsAt) && sameInstant(current.endsAt, exact.after.endsAt);
     if (!alreadyApplied) {
       if (
@@ -428,9 +441,9 @@ export async function approveOwnerCalendarReschedule(
         expectedEtag: exact.before.etag,
         startsAt: exact.after.startsAt,
         endsAt: exact.after.endsAt
-      });
+      }, signal);
     }
-    if (!(await adapter.verifyCalendarReschedule(exact.eventId, exact.after.startsAt, exact.after.endsAt))) {
+    if (!(await adapter.verifyCalendarReschedule(exact.eventId, exact.after.startsAt, exact.after.endsAt, signal))) {
       throw new Error("Calendar reschedule verification failed");
     }
     updateContractStatus(contract.id, "executed");
@@ -444,10 +457,18 @@ export async function approveOwnerCalendarReschedule(
       result: { eventId: exact.eventId, title: exact.title, startsAt: exact.after.startsAt, endsAt: exact.after.endsAt }
     });
     appendAudit(run.id, "run.completed", { verified: true });
+    releaseRunCancellation(run.id);
   } catch (error) {
+    if (isHalted() || (error instanceof Error && error.name === "AbortError")) {
+      updateRun(run.id, "cancelled", "Cancelled by global kill switch");
+      appendAudit(run.id, "run.cancelled", { reason: "Global kill switch interrupted Calendar reschedule" });
+      releaseRunCancellation(run.id);
+      throw error;
+    }
     const message = error instanceof Error ? error.message : "Unknown Calendar reschedule failure";
     updateRun(run.id, "failed", "Calendar reschedule failed", { error: message });
     appendAudit(run.id, "run.failed", { error: message, failedClosed: true, approvalPreserved: true });
+    releaseRunCancellation(run.id);
     throw error;
   }
 }

@@ -20,10 +20,10 @@ export interface MailToolAction {
 
 export interface ToolAdapter {
   readonly name: "mock" | "google";
-  upsertCalendar(event: CalendarEventRecord): Promise<{ created: boolean; eventId: string }>;
-  verifyCalendar(event: CalendarEventRecord, eventId: string): Promise<boolean>;
-  sendMail(action: MailToolAction): Promise<{ sent: boolean; messageId: string }>;
-  verifyMail(action: MailToolAction, messageId: string): Promise<boolean>;
+  upsertCalendar(event: CalendarEventRecord, signal?: AbortSignal): Promise<{ created: boolean; eventId: string }>;
+  verifyCalendar(event: CalendarEventRecord, eventId: string, signal?: AbortSignal): Promise<boolean>;
+  sendMail(action: MailToolAction, signal?: AbortSignal): Promise<{ sent: boolean; messageId: string }>;
+  verifyMail(action: MailToolAction, messageId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 export const mockToolAdapter: ToolAdapter = {

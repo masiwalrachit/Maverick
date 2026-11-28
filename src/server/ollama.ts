@@ -60,7 +60,7 @@ export class OllamaExtractor implements EmailExtractor {
       const response = await fetch(this.endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        signal: controller.signal,
+        signal: context.signal ? AbortSignal.any([controller.signal, context.signal]) : controller.signal,
         body: JSON.stringify({
           model: this.model,
           stream: false,
@@ -114,6 +114,9 @@ export class OllamaExtractor implements EmailExtractor {
     } catch (error) {
       if (error instanceof ExtractionTimeoutError || error instanceof ExtractorUnavailableError || error instanceof InvalidModelOutputError) {
         throw error;
+      }
+      if (context.signal?.aborted) {
+        throw new DOMException("Run cancelled", "AbortError");
       }
       if (error instanceof Error && error.name === "AbortError") {
         throw new ExtractionTimeoutError(`Ollama exceeded the ${context.timeoutMs}ms extraction deadline`);

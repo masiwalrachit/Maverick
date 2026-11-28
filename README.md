@@ -73,9 +73,13 @@ The authenticated owner can also use natural language:
 - `Move my Interview on December 2, 2026 to 2 PM.` AgentWare performs a read-only title search, proceeds only with exactly one match, preserves the existing duration unless a new duration is explicit, and shows the exact before/after change for approval. The approval is bound to the event ID, timestamps, and Google ETag; concurrent changes invalidate it.
 - `What is on my calendar?` performs a read-only lookup of up to ten upcoming timed events.
 
-Only these three conversational intents are supported. Deletion, forwarding, permission changes, attachments, CC/BCC, invitations, guessed contacts, and ambiguous calendar times fail closed.
+Only these four conversational intents are supported. Deletion, forwarding, permission changes, attachments, CC/BCC, invitations, guessed contacts, and ambiguous calendar times fail closed.
 
 Both the Telegram chat ID and sender user ID must match the configured owner. Using both checks prevents another member of an allowed group chat from controlling the agent.
+
+Pending exact approvals are stored in SQLite and re-presented when the Telegram worker restarts. Owner-control updates are not blocked behind long-running model or Google operations. Every active run has an abort signal; `stop` or `/stop` aborts registered local-model and Google requests, persists the global halt, cancels queued and waiting runs, and prevents subsequent tool boundaries until the separately confirmed `/resume` flow completes.
+
+Google automatically retries only read-only `GET`/`HEAD` requests for `429`, `502`, `503`, and `504`, with at most two exponential-backoff retries. Calendar and Gmail mutations are never blindly retried after an ambiguous response; they rely on provider read-back, content-bound contracts, ETags, and idempotency records.
 
 ## Google Gmail and Calendar Sandbox
 

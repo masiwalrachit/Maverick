@@ -210,6 +210,29 @@ export class GoogleAuthService {
     };
     let response = await execute(false);
     if (response.status === 401) response = await execute(true);
+    const method = (init.method ?? "GET").toUpperCase();
+    if (["GET", "HEAD"].includes(method)) {
+      for (let attempt = 1; attempt <= 2 && [429, 502, 503, 504].includes(response.status); attempt += 1) {
+        const retryAfterSeconds = Number(response.headers.get("retry-after"));
+        const delayMs = Number.isFinite(retryAfterSeconds)
+          ? Math.min(Math.max(retryAfterSeconds * 1000, 0), 2_000)
+          : 100 * 2 ** (attempt - 1);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, delayMs);
+          if (init.signal) {
+            init.signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(new DOMException("Request cancelled", "AbortError"));
+              },
+              { once: true }
+            );
+          }
+        });
+        response = await execute(false);
+      }
+    }
     return response;
   }
 }

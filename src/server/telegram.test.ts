@@ -238,4 +238,14 @@ describe("Telegram owner channel", () => {
     expect(dashboardState().runs.find((run) => run.id === pending!.runId)?.status).toBe("cancelled");
     expect(transport.messages.at(-1)?.text).toContain("Nothing was sent");
   });
+
+  it("restores a persisted pending approval after the Telegram worker restarts", async () => {
+    const runId = startRun("reschedule", { extractor: seededExtractor, stepDelayMs: 0 });
+    await waitForStatus(runId, "waiting_approval");
+    const transport = new FakeTelegram();
+    const restartedController = new TelegramController(transport, "42");
+    expect(await restartedController.recoverPendingApprovals()).toBe(1);
+    expect(transport.messages).toHaveLength(1);
+    expect(transport.messages[0].text).toContain("Approval required for this exact email");
+  });
 });

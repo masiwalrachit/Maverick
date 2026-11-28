@@ -10,6 +10,9 @@ import {
 import type { EmailExtractor } from "./extractor.js";
 import { ExtractionTimeoutError, InvalidModelOutputError, seededExtraction, seededExtractor } from "./extractor.js";
 import { approveContract, startRun } from "./workflow.js";
+import { haltAll } from "./control.js";
+import type { CalendarEventRecord } from "../shared/types.js";
+import type { MailToolAction, ToolAdapter } from "./tool-adapters.js";
 
 async function waitForRun(runId: string, statuses: string[], timeout = 2_000) {
   const deadline = Date.now() + timeout;
@@ -157,5 +160,45 @@ describe("bounded inbox workflow", () => {
     expect(cancelled.status).toBe("cancelled");
     expect(dashboardState().halted).toBe(true);
     expect(dashboardState().calendarEvents).toHaveLength(0);
+  });
+
+  it("aborts an in-flight Calendar tool when the owner activates the kill switch", async () => {
+    let toolStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      toolStarted = resolve;
+    });
+    let aborted = false;
+    const adapter: ToolAdapter = {
+      name: "mock",
+      async upsertCalendar(_event: CalendarEventRecord, signal?: AbortSignal) {
+        toolStarted();
+        return new Promise((_, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              reject(new DOMException("cancelled", "AbortError"));
+            },
+            { once: true }
+          );
+        });
+      },
+      async verifyCalendar() {
+        throw new Error("verification must not run after cancellation");
+      },
+      async sendMail(_action: MailToolAction) {
+        throw new Error("mail must not run after cancellation");
+      },
+      async verifyMail() {
+        throw new Error("mail verification must not run after cancellation");
+      }
+    };
+    const runId = startRun("reschedule", { extractor: seededExtractor, toolAdapter: adapter, stepDelayMs: 0 });
+    await started;
+    haltAll("test-owner");
+    const cancelled = await waitForRun(runId, ["cancelled"]);
+    expect(cancelled.status).toBe("cancelled");
+    expect(aborted).toBe(true);
+    expect(getAuditEvents(runId).some((event) => event.type === "control.kill")).toBe(true);
   });
 });
