@@ -66,6 +66,14 @@ Available commands:
 - `stop` or `/stop` persistently cancels active work and blocks queued, retried, and future actions.
 - `/resume` does not resume immediately; it creates a five-minute confirmation button. Execution resumes only after the matching owner callback.
 
+The authenticated owner can also use natural language:
+
+- `Draft an email to maya@example.com explaining I will be ten minutes late.` Qwen drafts only from the supplied situation; Telegram shows the exact recipient, subject, and body with **Approve**, **Edit**, and **Reject** controls. Nothing is sent before exact approval.
+- `Add a study session tomorrow at 6 PM for 90 minutes.` The parser produces bounded timestamps, policy rejects ambiguity, and the app creates and reads back an attendee-free event.
+- `What is on my calendar?` performs a read-only lookup of up to ten upcoming timed events.
+
+Only these three conversational intents are supported. Deletion, forwarding, permission changes, attachments, CC/BCC, invitations, guessed contacts, and ambiguous calendar times fail closed.
+
 Both the Telegram chat ID and sender user ID must match the configured owner. Using both checks prevents another member of an allowed group chat from controlling the agent.
 
 ## Google Gmail and Calendar Sandbox

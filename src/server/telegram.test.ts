@@ -11,6 +11,7 @@ import {
 import { startRun } from "./workflow.js";
 import type { InboundEmail } from "./email.js";
 import type { GmailInboxSource } from "./telegram.js";
+import type { ConversationParser } from "./conversation.js";
 
 class FakeTelegram implements TelegramTransport {
   messages: Array<{ chatId: string; text: string; replyMarkup?: InlineKeyboardMarkup }> = [];
@@ -65,6 +66,21 @@ function gmailEmail(authenticated = true): InboundEmail {
     sourceLink: "https://mail.google.com/mail/u/0/#inbox/gmail-notification-1"
   };
 }
+
+const emailConversationParser: ConversationParser = {
+  async parse() {
+    return {
+      intent: "draft_email",
+      recipient: "maya@example.com",
+      subject: "Project update",
+      body: "Hi Maya, the project is on schedule.",
+      eventTitle: null,
+      start: null,
+      end: null,
+      ambiguities: []
+    };
+  }
+};
 
 async function waitForStatus(runId: string, status: string, timeoutMs = 1_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -201,5 +217,24 @@ describe("Telegram owner channel", () => {
     await controller.handleUpdate(callbackUpdate(42, `approve:${contract!.id}:000000000000`));
     expect(dashboardState().runs.find((run) => run.id === runId)?.status).toBe("waiting_approval");
     expect(transport.answers.at(-1)?.text).toContain("no longer matches");
+  });
+
+  it("turns an owner chat request into an exact email approval without sending", async () => {
+    const transport = new FakeTelegram();
+    const controller = new TelegramController(
+      transport,
+      "42",
+      "42",
+      () => "unused",
+      emailConversationParser
+    );
+    await controller.handleUpdate(messageUpdate(42, "Tell maya@example.com the project is on schedule"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = dashboardState().contracts.find((contract) => contract.status === "pending_approval");
+    expect(pending?.exact).toMatchObject({ to: ["maya@example.com"], subject: "Project update" });
+    expect(transport.messages.some((message) => message.text.includes("Approval required for this exact email"))).toBe(true);
+    await controller.handleUpdate(callbackUpdate(42, `reject:${pending!.id}:${pending!.hash.slice(0, 12)}`));
+    expect(dashboardState().runs.find((run) => run.id === pending!.runId)?.status).toBe("cancelled");
+    expect(transport.messages.at(-1)?.text).toContain("Nothing was sent");
   });
 });

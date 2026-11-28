@@ -127,6 +127,13 @@ export interface GoogleMessageSummary {
   subject: string;
 }
 
+export interface GoogleCalendarSummary {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+}
+
 export class GoogleWorkspaceAdapter implements ToolAdapter {
   readonly name = "google" as const;
 
@@ -188,6 +195,28 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       body,
       sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`
     };
+  }
+
+  async listUpcomingCalendar(limit = 10): Promise<GoogleCalendarSummary[]> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const params = new URLSearchParams({
+      timeMin: new Date().toISOString(),
+      maxResults: String(Math.min(Math.max(limit, 1), 20)),
+      singleEvents: "true",
+      orderBy: "startTime",
+      showDeleted: "false"
+    });
+    const response = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${params}`
+    );
+    return (calendarListSchema.parse(await parseGoogleJson(response)).items ?? [])
+      .filter((event) => event.status !== "cancelled" && event.start?.dateTime && event.end?.dateTime)
+      .map((event) => ({
+        id: event.id,
+        title: event.summary ?? "(untitled event)",
+        startsAt: event.start!.dateTime!,
+        endsAt: event.end!.dateTime!
+      }));
   }
 
   async upsertCalendar(event: CalendarEventRecord): Promise<{ created: boolean; eventId: string }> {

@@ -41,7 +41,7 @@ const exactMessageSchema = z
     body: z.string().min(1).max(10_000),
     attachments: z.array(z.string()).max(0),
     sourceMessageId: z.string().min(1),
-    scenario: z.enum(["reschedule", "autopilot", "hostile"]),
+    scenario: z.enum(["reschedule", "autopilot", "hostile", "telegram_command"]),
     verifiedSender: z.string().email(),
     injectionSignals: z.array(z.string()),
     provider: z.enum(["mock", "google"]),
@@ -423,6 +423,28 @@ export async function approveContract(input: {
     approver: input.approver ?? "authenticated-user"
   });
   await resumeApprovedContract({ runId: run.id, contractId: contract.id, contractHash: contract.hash });
+}
+
+export function rejectContract(input: {
+  runId: string;
+  contractId: string;
+  contractHash: string;
+  reason: "rejected" | "edit_requested";
+}): void {
+  const run = getRun(input.runId);
+  const contract = getContract(input.contractId);
+  if (!run || !contract || contract.runId !== run.id) throw new Error("Run or contract not found");
+  if (run.status !== "waiting_approval" || contract.status !== "pending_approval") {
+    throw new Error("This contract is not awaiting a decision");
+  }
+  if (contract.hash !== input.contractHash) throw new Error("Decision did not match the exact contract hash");
+  updateContractStatus(contract.id, "blocked");
+  updateRun(run.id, "cancelled", input.reason === "edit_requested" ? "Draft superseded for editing" : "Rejected by owner");
+  appendAudit(run.id, "approval.rejected", {
+    contractId: contract.id,
+    contractHash: contract.hash,
+    reason: input.reason
+  });
 }
 
 export async function resumeApprovedContract(input: {

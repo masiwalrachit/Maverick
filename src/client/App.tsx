@@ -55,7 +55,8 @@ function scenarioLabel(scenario: Scenario): string {
   return {
     reschedule: "Approval-gated reply",
     autopilot: "Unattended safe run",
-    hostile: "Hostile email"
+    hostile: "Hostile email",
+    telegram_command: "Telegram owner request"
   }[scenario];
 }
 

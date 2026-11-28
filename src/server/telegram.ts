@@ -11,11 +11,17 @@ import {
   setTelegramUpdateOffset,
   updateGmailNotification
 } from "./db.js";
-import { approveContract, startRun } from "./workflow.js";
+import { approveContract, rejectContract, startRun } from "./workflow.js";
 import { GoogleWorkspaceAdapter } from "./google-workspace.js";
 import type { InboundEmail } from "./email.js";
 import { isSenderAllowlisted } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
+import {
+  OllamaConversationParser,
+  startOwnerCalendarCreate,
+  startOwnerEmailDraft,
+  type ConversationParser
+} from "./conversation.js";
 
 interface TelegramChat {
   id: number;
@@ -130,7 +136,8 @@ export class TelegramController {
     private readonly ownerChatId: string,
     private readonly ownerUserId: string = ownerChatId,
     private readonly googleRunStarter: (email: InboundEmail, adapter: ToolAdapter) => string = (email, adapter) =>
-      startRun("reschedule", { inboundEmail: email, toolAdapter: adapter })
+      startRun("reschedule", { inboundEmail: email, toolAdapter: adapter }),
+    private readonly conversationParser: ConversationParser = new OllamaConversationParser()
   ) {}
 
   async handleUpdate(update: TelegramUpdate): Promise<void> {
@@ -170,7 +177,7 @@ export class TelegramController {
       }
       const command = parseTelegramCommand(update.message.text);
       if (!command) {
-        await this.sendHelp();
+        await this.handleConversation(update.message.text?.trim() ?? "", update.message.message_id);
         return;
       }
       await this.handleCommand(command);
@@ -186,6 +193,61 @@ export class TelegramController {
       return;
     }
     await this.handleCallback(callback);
+  }
+
+  private async handleConversation(text: string, messageId: number): Promise<void> {
+    if (!text) return this.sendHelp();
+    if (isHalted()) {
+      await this.transport.sendMessage(this.ownerChatId, "Execution is halted. Use /resume and confirm before requesting actions.");
+      return;
+    }
+    await this.transport.sendMessage(this.ownerChatId, "Understanding your request locally…");
+    try {
+      const intent = await this.conversationParser.parse(text);
+      const sourceMessageId = `telegram:${this.ownerChatId}:${messageId}`;
+      if (intent.intent === "draft_email") {
+        const runId = startOwnerEmailDraft(intent, sourceMessageId);
+        void this.watchRun(runId);
+        return;
+      }
+      if (intent.intent === "create_calendar_event") {
+        const adapter = new GoogleWorkspaceAdapter();
+        const runId = await startOwnerCalendarCreate(intent, sourceMessageId, adapter);
+        const run = getRun(runId);
+        if (run?.status === "completed") {
+          const result = run.result as { title?: string; startsAt?: string; endsAt?: string } | null;
+          await this.transport.sendMessage(
+            this.ownerChatId,
+            `Calendar updated and verified: ${result?.title ?? "event"}\n${result?.startsAt ?? ""} → ${result?.endsAt ?? ""}`
+          );
+        } else {
+          await this.transport.sendMessage(this.ownerChatId, `Calendar action failed closed: ${run?.error ?? "unknown failure"}`);
+        }
+        return;
+      }
+      if (intent.intent === "list_calendar") {
+        const events = await new GoogleWorkspaceAdapter().listUpcomingCalendar(10);
+        await this.transport.sendMessage(
+          this.ownerChatId,
+          events.length
+            ? [
+                "Upcoming calendar events:",
+                ...events.map((event) => `${event.title}\n${event.startsAt} → ${event.endsAt}`)
+              ].join("\n\n")
+            : "No upcoming timed events were found."
+        );
+        return;
+      }
+      await this.transport.sendMessage(
+        this.ownerChatId,
+        intent.ambiguities.length ? `I need clarification: ${intent.ambiguities[0]}` : "I can draft email, create calendar events, or list upcoming events."
+      );
+    } catch (error) {
+      await this.transport.sendMessage(
+        this.ownerChatId,
+        `Request stopped safely: ${error instanceof Error ? error.message : "unknown error"}`
+      );
+    }
   }
 
   async scanGmailInbox(adapter: GmailInboxSource = new GoogleWorkspaceAdapter()): Promise<void> {
@@ -289,6 +351,30 @@ export class TelegramController {
       return;
     }
 
+    const rejection = /^(reject|edit):([0-9a-f-]{36}):([a-f0-9]{12})$/.exec(data);
+    if (rejection) {
+      const [, action, contractId, hashPrefix] = rejection;
+      const contract = dashboardState().contracts.find((candidate) => candidate.id === contractId);
+      if (!contract || contract.status !== "pending_approval" || !contract.hash.startsWith(hashPrefix)) {
+        await this.transport.answerCallbackQuery(callback.id, "Decision no longer matches the pending draft");
+        return;
+      }
+      rejectContract({
+        runId: contract.runId,
+        contractId: contract.id,
+        contractHash: contract.hash,
+        reason: action === "edit" ? "edit_requested" : "rejected"
+      });
+      await this.transport.answerCallbackQuery(callback.id, action === "edit" ? "Draft closed for editing" : "Draft rejected");
+      await this.transport.sendMessage(
+        this.ownerChatId,
+        action === "edit"
+          ? "The old draft is cancelled. Send the revised situation or wording as a new message."
+          : "Draft rejected. Nothing was sent."
+      );
+      return;
+    }
+
     const approval = /^approve:([0-9a-f-]{36}):([a-f0-9]{12})$/.exec(data);
     if (!approval) {
       await this.transport.answerCallbackQuery(callback.id, "Unknown or expired action");
@@ -333,6 +419,10 @@ export class TelegramController {
         await this.transport.sendMessage(this.ownerChatId, message, {
           inline_keyboard: [
             [{ text: "Approve exact email", callback_data: `approve:${contract.id}:${contract.hash.slice(0, 12)}` }],
+            [
+              { text: "Edit draft", callback_data: `edit:${contract.id}:${contract.hash.slice(0, 12)}` },
+              { text: "Reject", callback_data: `reject:${contract.id}:${contract.hash.slice(0, 12)}` }
+            ],
             [{ text: "Stop everything", callback_data: "stop:all" }]
           ]
         });
@@ -357,6 +447,7 @@ export class TelegramController {
         "/google-list — list recent matching Gmail messages",
         "/google MESSAGE_ID — run the real Gmail and Calendar workflow",
         "/status — inspect execution state",
+        "Or ask naturally: draft an email to an exact address, create a calendar event, or show upcoming events.",
         "stop or /stop — persistently halt all actions",
         "/resume — request a separate resume confirmation"
       ].join("\n")

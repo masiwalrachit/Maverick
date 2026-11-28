@@ -1,4 +1,4 @@
-export type Scenario = "reschedule" | "autopilot" | "hostile";
+export type Scenario = "reschedule" | "autopilot" | "hostile" | "telegram_command";
 
 export type RunStatus =
   | "queued"

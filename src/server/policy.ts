@@ -63,6 +63,13 @@ export function authorizeEmailSend(input: {
   if (input.injectionSignals.length > 0) {
     return { allowed: false, authorization: "blocked", reasons: ["Source contained hostile instruction signals"] };
   }
+  if (input.scenario === "telegram_command") {
+    return {
+      allowed: false,
+      authorization: "exact_approval",
+      reasons: ["Owner-requested free-form external communication requires content-bound approval"]
+    };
+  }
   const recipientDomain = input.recipient.split("@")[1] ?? "";
   if (input.recipient !== input.sender || !isSenderAllowlisted(input.recipient, recipientDomain)) {
     return { allowed: false, authorization: "blocked", reasons: ["Recipient does not match the verified allowlisted sender"] };
