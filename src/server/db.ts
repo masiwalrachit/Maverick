@@ -62,6 +62,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL UNIQUE,
     idempotency_key TEXT UNIQUE,
+    provider_message_id TEXT,
     recipient TEXT NOT NULL,
     subject TEXT NOT NULL,
     body TEXT NOT NULL,
@@ -94,12 +95,37 @@ db.exec(`
     created_at TEXT NOT NULL,
     FOREIGN KEY(contract_id) REFERENCES action_contracts(id)
   );
+  CREATE TABLE IF NOT EXISTS gmail_notifications (
+    message_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(run_id) REFERENCES runs(id)
+  );
+  CREATE TABLE IF NOT EXISTS oauth_credentials (
+    provider TEXT PRIMARY KEY,
+    ciphertext TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    auth_tag TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS oauth_sessions (
+    state_hash TEXT PRIMARY KEY,
+    code_verifier TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
 `);
 
 const outboxColumns = db.prepare("PRAGMA table_info(outbox)").all() as Array<{ name: string }>;
 if (!outboxColumns.some((column) => column.name === "idempotency_key")) {
   db.exec("ALTER TABLE outbox ADD COLUMN idempotency_key TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS outbox_idempotency_key_idx ON outbox(idempotency_key)");
+}
+if (!outboxColumns.some((column) => column.name === "provider_message_id")) {
+  db.exec("ALTER TABLE outbox ADD COLUMN provider_message_id TEXT");
 }
 
 function parseJson<T>(value: unknown): T | null {
@@ -284,19 +310,40 @@ export function createOutboxMessage(input: {
   id: string;
   runId: string;
   idempotencyKey: string;
+  providerMessageId?: string;
   recipient: string;
   subject: string;
   body: string;
 }): boolean {
-  const result = db.prepare(
-    "INSERT OR IGNORE INTO outbox (id, run_id, idempotency_key, recipient, subject, body, status, sent_at) VALUES (?, ?, ?, ?, ?, ?, 'sent', ?)"
-  ).run(input.id, input.runId, input.idempotencyKey, input.recipient, input.subject, input.body, new Date().toISOString());
-  return Number(result.changes) === 1;
+  const existing = getOutboxMessageByIdempotencyKey(input.idempotencyKey);
+  if (existing) {
+    if (!existing.providerMessageId && input.providerMessageId) {
+      db.prepare("UPDATE outbox SET provider_message_id = ? WHERE idempotency_key = ?").run(
+        input.providerMessageId,
+        input.idempotencyKey
+      );
+    }
+    return false;
+  }
+  db.prepare(
+    "INSERT INTO outbox (id, run_id, idempotency_key, provider_message_id, recipient, subject, body, status, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'sent', ?)"
+  ).run(
+    input.id,
+    input.runId,
+    input.idempotencyKey,
+    input.providerMessageId ?? null,
+    input.recipient,
+    input.subject,
+    input.body,
+    new Date().toISOString()
+  );
+  return true;
 }
 
 export function getOutboxMessageByIdempotencyKey(idempotencyKey: string): {
   id: string;
   runId: string;
+  providerMessageId: string | null;
   recipient: string;
   subject: string;
   body: string;
@@ -309,6 +356,7 @@ export function getOutboxMessageByIdempotencyKey(idempotencyKey: string): {
   return {
     id: String(row.id),
     runId: String(row.run_id),
+    providerMessageId: row.provider_message_id ? String(row.provider_message_id) : null,
     recipient: String(row.recipient),
     subject: String(row.subject),
     body: String(row.body),
@@ -382,6 +430,58 @@ export function markTelegramContractNotified(contractId: string, chatId: string)
   return Number(result.changes) === 1;
 }
 
+export function claimGmailNotification(messageId: string): boolean {
+  const now = new Date().toISOString();
+  const result = db
+    .prepare(
+      "INSERT INTO gmail_notifications (message_id, run_id, status, attempts, created_at, updated_at) VALUES (?, NULL, 'detected', 1, ?, ?) ON CONFLICT(message_id) DO UPDATE SET status = 'detected', attempts = gmail_notifications.attempts + 1, updated_at = excluded.updated_at WHERE gmail_notifications.status = 'failed' AND gmail_notifications.attempts < 3"
+    )
+    .run(messageId, now, now);
+  return Number(result.changes) === 1;
+}
+
+export function updateGmailNotification(messageId: string, status: "started" | "ignored" | "failed", runId?: string): void {
+  db.prepare(
+    "UPDATE gmail_notifications SET status = ?, run_id = COALESCE(?, run_id), updated_at = ? WHERE message_id = ?"
+  ).run(status, runId ?? null, new Date().toISOString(), messageId);
+}
+
+export interface EncryptedCredentialRecord {
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+}
+
+export function saveEncryptedCredential(provider: string, record: EncryptedCredentialRecord): void {
+  db.prepare(
+    "INSERT INTO oauth_credentials (provider, ciphertext, iv, auth_tag, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, auth_tag = excluded.auth_tag, updated_at = excluded.updated_at"
+  ).run(provider, record.ciphertext, record.iv, record.authTag, new Date().toISOString());
+}
+
+export function getEncryptedCredential(provider: string): EncryptedCredentialRecord | null {
+  const row = db.prepare("SELECT ciphertext, iv, auth_tag FROM oauth_credentials WHERE provider = ?").get(provider) as
+    | { ciphertext: string; iv: string; auth_tag: string }
+    | undefined;
+  return row ? { ciphertext: row.ciphertext, iv: row.iv, authTag: row.auth_tag } : null;
+}
+
+export function createOAuthSession(stateHash: string, codeVerifier: string, ttlMs = 10 * 60_000): void {
+  const now = new Date();
+  db.prepare("DELETE FROM oauth_sessions WHERE expires_at < ?").run(now.toISOString());
+  db.prepare(
+    "INSERT INTO oauth_sessions (state_hash, code_verifier, expires_at, created_at) VALUES (?, ?, ?, ?)"
+  ).run(stateHash, codeVerifier, new Date(now.getTime() + ttlMs).toISOString(), now.toISOString());
+}
+
+export function consumeOAuthSession(stateHash: string): string | null {
+  const row = db.prepare("SELECT code_verifier, expires_at FROM oauth_sessions WHERE state_hash = ?").get(stateHash) as
+    | { code_verifier: string; expires_at: string }
+    | undefined;
+  db.prepare("DELETE FROM oauth_sessions WHERE state_hash = ?").run(stateHash);
+  if (!row || Date.parse(row.expires_at) < Date.now()) return null;
+  return row.code_verifier;
+}
+
 export function dashboardState(): DashboardState {
   const runs = (db.prepare("SELECT * FROM runs ORDER BY created_at DESC LIMIT 20").all() as Record<string, unknown>[]).map(mapRun);
   const events = (db.prepare("SELECT * FROM audit_events ORDER BY id DESC LIMIT 100").all() as Record<string, unknown>[]).map(
@@ -415,7 +515,7 @@ export function resetJudgeDataForTests(): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.exec(
-      "DELETE FROM telegram_notifications; DELETE FROM audit_events; DELETE FROM action_contracts; DELETE FROM outbox; DELETE FROM calendar_events; DELETE FROM runs; DELETE FROM control_confirmations; UPDATE telegram_state SET next_update_offset = 0, updated_at = datetime('now') WHERE id = 1;"
+      "DELETE FROM telegram_notifications; DELETE FROM gmail_notifications; DELETE FROM audit_events; DELETE FROM action_contracts; DELETE FROM outbox; DELETE FROM calendar_events; DELETE FROM runs; DELETE FROM control_confirmations; DELETE FROM oauth_sessions; DELETE FROM oauth_credentials; UPDATE telegram_state SET next_update_offset = 0, updated_at = datetime('now') WHERE id = 1;"
     );
     setHalted(false);
     db.exec("COMMIT");

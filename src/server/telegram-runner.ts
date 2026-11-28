@@ -1,4 +1,4 @@
-import { TelegramBotApi, TelegramController, runTelegramPolling } from "./telegram.js";
+import { runGmailInboxPolling, TelegramBotApi, TelegramController, runTelegramPolling } from "./telegram.js";
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const ownerChatId = process.env.TELEGRAM_OWNER_CHAT_ID;
@@ -15,4 +15,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 const transport = new TelegramBotApi(token);
 const controller = new TelegramController(transport, ownerChatId, ownerUserId);
 console.log("AgentWare Telegram owner channel is running");
-await runTelegramPolling(transport, controller, abortController.signal);
+await Promise.all([
+  runTelegramPolling(transport, controller, abortController.signal),
+  runGmailInboxPolling(controller, abortController.signal)
+]);

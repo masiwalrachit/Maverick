@@ -43,7 +43,9 @@ button:disabled { opacity: .48; cursor: not-allowed; }
 .brand div:last-child { display: grid; }
 .brand strong { font-size: 14px; }
 .brand span { color: var(--muted); font-size: 12px; }
-.system-state { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; padding: 8px 12px; border-radius: 999px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.system-state { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; padding: 8px 12px; border: 0; border-radius: 999px; }
+button.system-state { cursor: pointer; }
 .system-state.ready { color: var(--green); background: var(--green-soft); }
 .system-state.halted { color: var(--red); background: var(--red-soft); }
 .state-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px rgba(30, 93, 65, .09); }

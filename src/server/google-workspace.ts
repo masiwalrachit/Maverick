@@ -1,0 +1,308 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { CalendarEventRecord } from "../shared/types.js";
+import { createOutboxMessage, getOutboxMessageByIdempotencyKey, upsertCalendarEvent } from "./db.js";
+import type { InboundEmail } from "./email.js";
+import { GoogleAuthService } from "./google-auth.js";
+import type { MailToolAction, ToolAdapter } from "./tool-adapters.js";
+
+const MAX_GOOGLE_JSON_BYTES = 2 * 1024 * 1024;
+const MAX_EMAIL_BODY_BYTES = 32 * 1024;
+
+const messageRefSchema = z.object({ id: z.string(), threadId: z.string().optional() });
+const messageListSchema = z.object({ messages: z.array(messageRefSchema).optional() });
+const headerSchema = z.object({ name: z.string(), value: z.string() });
+const mimePartSchema: z.ZodType<GoogleMimePart> = z.lazy(() =>
+  z.object({
+    mimeType: z.string().optional(),
+    headers: z.array(headerSchema).optional(),
+    body: z.object({ data: z.string().optional(), size: z.number().optional() }).optional(),
+    parts: z.array(mimePartSchema).optional()
+  })
+);
+
+interface GoogleMimePart {
+  mimeType?: string;
+  headers?: Array<{ name: string; value: string }>;
+  body?: { data?: string; size?: number };
+  parts?: GoogleMimePart[];
+}
+
+const gmailMessageSchema = z.object({
+  id: z.string(),
+  threadId: z.string(),
+  labelIds: z.array(z.string()).optional(),
+  payload: mimePartSchema
+});
+
+const calendarEventSchema = z.object({
+  id: z.string(),
+  summary: z.string().optional(),
+  status: z.string().optional(),
+  start: z.object({ dateTime: z.string().optional() }).optional(),
+  end: z.object({ dateTime: z.string().optional() }).optional(),
+  extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional()
+});
+
+const calendarListSchema = z.object({ items: z.array(calendarEventSchema).optional() });
+
+async function parseGoogleJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_GOOGLE_JSON_BYTES) throw new Error("Google API response exceeded 2 MiB");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`Google API returned invalid JSON with HTTP ${response.status}`);
+  }
+  if (!response.ok) throw new Error(`Google API request failed with HTTP ${response.status}`);
+  return parsed;
+}
+
+function header(headers: Array<{ name: string; value: string }> | undefined, name: string): string | undefined {
+  return headers?.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase())?.value;
+}
+
+function decodeBase64Url(data: string): string {
+  const decoded = Buffer.from(data, "base64url");
+  if (decoded.length > MAX_EMAIL_BODY_BYTES) throw new Error("Email body exceeded the 32 KiB extraction limit");
+  return decoded.toString("utf8");
+}
+
+function plainText(part: GoogleMimePart): string | null {
+  if (part.mimeType?.toLowerCase() === "text/plain" && part.body?.data) return decodeBase64Url(part.body.data);
+  for (const child of part.parts ?? []) {
+    const value = plainText(child);
+    if (value !== null) return value;
+  }
+  if (!part.parts?.length && part.body?.data) return decodeBase64Url(part.body.data);
+  return null;
+}
+
+function senderAddress(value: string): string {
+  if (/\r|\n/.test(value)) throw new Error("Sender header contained a newline");
+  const bracketed = /<([^<>\s]+@[^<>\s]+)>/.exec(value)?.[1];
+  const candidate = (bracketed ?? value).trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate)) throw new Error("Sender address was invalid or ambiguous");
+  return candidate;
+}
+
+function safeHeader(value: string, label: string): string {
+  if (/\r|\n/.test(value)) throw new Error(`${label} contained a newline`);
+  return value;
+}
+
+function sameInstant(left: string | undefined, right: string): boolean {
+  if (!left) return false;
+  const leftTimestamp = Date.parse(left);
+  const rightTimestamp = Date.parse(right);
+  return Number.isFinite(leftTimestamp) && Number.isFinite(rightTimestamp) && leftTimestamp === rightTimestamp;
+}
+
+function encodeSubject(subject: string): string {
+  return `=?UTF-8?B?${Buffer.from(safeHeader(subject, "Subject"), "utf8").toString("base64")}?=`;
+}
+
+function rawReply(action: MailToolAction, rfc822MessageId: string): string {
+  const headers = [
+    `To: ${safeHeader(action.recipient, "Recipient")}`,
+    `Subject: ${encodeSubject(action.subject)}`,
+    `Message-ID: ${rfc822MessageId}`,
+    `X-AgentWare-Idempotency-Key: ${safeHeader(action.idempotencyKey, "Idempotency key")}`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64"
+  ];
+  if (action.inReplyTo) {
+    const replyId = safeHeader(action.inReplyTo, "In-Reply-To");
+    headers.push(`In-Reply-To: ${replyId}`, `References: ${replyId}`);
+  }
+  return `${headers.join("\r\n")}\r\n\r\n${Buffer.from(action.body, "utf8").toString("base64")}`;
+}
+
+export interface GoogleMessageSummary {
+  id: string;
+  threadId: string;
+  sender: string;
+  subject: string;
+}
+
+export class GoogleWorkspaceAdapter implements ToolAdapter {
+  readonly name = "google" as const;
+
+  constructor(private readonly auth = new GoogleAuthService()) {}
+
+  async listMessages(query = process.env.AGENTWARE_GMAIL_QUERY ?? "is:unread newer_than:7d -from:me", limit = 5) {
+    const params = new URLSearchParams({ q: query, maxResults: String(Math.min(Math.max(limit, 1), 20)) });
+    const response = await this.auth.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`);
+    const list = messageListSchema.parse(await parseGoogleJson(response));
+    const summaries: GoogleMessageSummary[] = [];
+    for (const ref of list.messages ?? []) {
+      const message = await this.getGmailMessage(ref.id, "metadata");
+      summaries.push({
+        id: message.id,
+        threadId: message.threadId,
+        sender: senderAddress(header(message.payload.headers, "From") ?? ""),
+        subject: header(message.payload.headers, "Subject") ?? "(no subject)"
+      });
+    }
+    return summaries;
+  }
+
+  private async getGmailMessage(id: string, format: "full" | "metadata") {
+    const params = new URLSearchParams({ format });
+    if (format === "metadata") {
+      params.append("metadataHeaders", "From");
+      params.append("metadataHeaders", "Subject");
+      params.append("metadataHeaders", "To");
+      params.append("metadataHeaders", "Message-ID");
+      params.append("metadataHeaders", "Authentication-Results");
+      params.append("metadataHeaders", "ARC-Authentication-Results");
+    }
+    const response = await this.auth.fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?${params}`
+    );
+    return gmailMessageSchema.parse(await parseGoogleJson(response));
+  }
+
+  async readInboundEmail(messageId: string): Promise<InboundEmail> {
+    const message = await this.getGmailMessage(messageId, "full");
+    const headers = message.payload.headers;
+    const sender = senderAddress(header(headers, "From") ?? "");
+    const authResults = [header(headers, "Authentication-Results"), header(headers, "ARC-Authentication-Results")]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    const authenticated = /\bspf=pass\b/.test(authResults) && /\bdkim=pass\b/.test(authResults);
+    const body = plainText(message.payload);
+    if (!body?.trim()) throw new Error("Gmail message did not contain a bounded text body");
+    return {
+      provider: "google",
+      messageId: message.id,
+      threadId: message.threadId,
+      rfc822MessageId: header(headers, "Message-ID"),
+      sender,
+      senderDomain: sender.split("@")[1],
+      authenticated,
+      subject: header(headers, "Subject") ?? "(no subject)",
+      body,
+      sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`
+    };
+  }
+
+  async upsertCalendar(event: CalendarEventRecord): Promise<{ created: boolean; eventId: string }> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const marker = `agentwareSourceMessageId=${event.sourceMessageId}`;
+    const listParams = new URLSearchParams({ privateExtendedProperty: marker, maxResults: "2", showDeleted: "false" });
+    const listed = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${listParams}`
+    );
+    const existing = calendarListSchema.parse(await parseGoogleJson(listed)).items?.[0];
+    const body = {
+      summary: event.title,
+      description: `Managed by AgentWare from ${event.sourceLink}`,
+      start: { dateTime: event.startsAt },
+      end: { dateTime: event.endsAt },
+      extendedProperties: { private: { agentwareSourceMessageId: event.sourceMessageId } }
+    };
+    let providerEvent;
+    if (existing) {
+      const unchanged =
+        existing.status !== "cancelled" &&
+        existing.summary === event.title &&
+        sameInstant(existing.start?.dateTime, event.startsAt) &&
+        sameInstant(existing.end?.dateTime, event.endsAt) &&
+        existing.extendedProperties?.private?.agentwareSourceMessageId === event.sourceMessageId;
+      if (unchanged) {
+        providerEvent = existing;
+      } else {
+        const response = await this.auth.fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(existing.id)}?sendUpdates=none`,
+          { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+        );
+        providerEvent = calendarEventSchema.parse(await parseGoogleJson(response));
+      }
+    } else {
+      const response = await this.auth.fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?sendUpdates=none`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+      );
+      providerEvent = calendarEventSchema.parse(await parseGoogleJson(response));
+    }
+    upsertCalendarEvent(event);
+    return { created: !existing, eventId: providerEvent.id };
+  }
+
+  async verifyCalendar(event: CalendarEventRecord, eventId: string): Promise<boolean> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const response = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`
+    );
+    const persisted = calendarEventSchema.parse(await parseGoogleJson(response));
+    return (
+      persisted.status !== "cancelled" &&
+      persisted.summary === event.title &&
+      sameInstant(persisted.start?.dateTime, event.startsAt) &&
+      sameInstant(persisted.end?.dateTime, event.endsAt) &&
+      persisted.extendedProperties?.private?.agentwareSourceMessageId === event.sourceMessageId
+    );
+  }
+
+  async sendMail(action: MailToolAction): Promise<{ sent: boolean; messageId: string }> {
+    const rfc822MessageId = `<agentware.${action.idempotencyKey}@agentware.local>`;
+    const localRecord = getOutboxMessageByIdempotencyKey(action.idempotencyKey);
+    if (localRecord?.providerMessageId) {
+      return { sent: false, messageId: localRecord.providerMessageId };
+    }
+    const query = new URLSearchParams({ q: `in:sent rfc822msgid:${rfc822MessageId}`, maxResults: "2" });
+    const search = await this.auth.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${query}`);
+    const existing = messageListSchema.parse(await parseGoogleJson(search)).messages?.[0];
+    if (existing) {
+      createOutboxMessage({
+        id: randomUUID(),
+        runId: action.runId,
+        idempotencyKey: action.idempotencyKey,
+        providerMessageId: existing.id,
+        recipient: action.recipient,
+        subject: action.subject,
+        body: action.body
+      });
+      return { sent: false, messageId: existing.id };
+    }
+    const raw = Buffer.from(rawReply(action, rfc822MessageId), "utf8").toString("base64url");
+    const response = await this.auth.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ raw, ...(action.threadId ? { threadId: action.threadId } : {}) })
+    });
+    const sent = messageRefSchema.parse(await parseGoogleJson(response));
+    createOutboxMessage({
+      id: randomUUID(),
+      runId: action.runId,
+      idempotencyKey: action.idempotencyKey,
+      providerMessageId: sent.id,
+      recipient: action.recipient,
+      subject: action.subject,
+      body: action.body
+    });
+    return { sent: true, messageId: sent.id };
+  }
+
+  async verifyMail(action: MailToolAction, messageId: string): Promise<boolean> {
+    const message = await this.getGmailMessage(messageId, "full");
+    const to = header(message.payload.headers, "To")?.toLowerCase();
+    const subject = header(message.payload.headers, "Subject");
+    const body = plainText(message.payload);
+    const localRecord = getOutboxMessageByIdempotencyKey(action.idempotencyKey);
+    return (
+      message.labelIds?.includes("SENT") === true &&
+      to === action.recipient.toLowerCase() &&
+      subject === action.subject &&
+      body === action.body &&
+      (!action.threadId || message.threadId === action.threadId) &&
+      localRecord?.providerMessageId === messageId &&
+      localRecord?.recipient === action.recipient &&
+      localRecord?.body === action.body
+    );
+  }
+}

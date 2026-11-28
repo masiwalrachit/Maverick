@@ -68,6 +68,34 @@ Available commands:
 
 Both the Telegram chat ID and sender user ID must match the configured owner. Using both checks prevents another member of an allowed group chat from controlling the agent.
 
+## Google Gmail and Calendar Sandbox
+
+Configure the Google OAuth client in `.env`. Its authorized redirect URI must exactly match:
+
+```text
+http://127.0.0.1:8787/api/google/oauth/callback
+```
+
+Start the application, open the operator console, and choose **Connect Google**. The backend uses authorization code flow with PKCE, one-time state, and offline access. OAuth tokens are encrypted in SQLite with a separate local mode-0600 key under `data/`; neither tokens nor authentication headers enter model prompts or traces.
+
+After connecting, list bounded candidate messages:
+
+```bash
+npm run google:list
+```
+
+Run a real reviewed workflow using an explicit Gmail message ID:
+
+```bash
+npm run google:reviewed -- GMAIL_MESSAGE_ID
+```
+
+The CLI displays the exact recipient, subject, body, and contract hash. Gmail sending occurs only if the operator types the exact word `APPROVE`. From Telegram, use `/google-list` and `/google MESSAGE_ID`; approval remains a separate exact-content button.
+
+While `npm run telegram` is running, the bot also polls the bounded Gmail query every 15 seconds (configurable with `AGENTWARE_GMAIL_POLL_INTERVAL_MS`). Each authenticated, allowlisted message is claimed once in SQLite, summarized to the owner with its Gmail link, and handed to the policy-controlled workflow. Unauthenticated and non-allowlisted mail is ignored without entering the model or creating tool actions.
+
+For a real sender to enter the calendar safe zone, add its exact address to `AGENTWARE_ALLOWLISTED_SENDERS` or its domain to `AGENTWARE_ALLOWLISTED_DOMAINS`. Sender authentication must still pass. Calendar writes are keyed by a private Gmail-source marker. Gmail sends persist Gmail's returned provider message ID alongside the content-bound idempotency key, so retries verify the existing Sent message instead of sending another copy.
+
 ## Production Build
 
 ```bash

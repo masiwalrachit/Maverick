@@ -20,12 +20,26 @@ export interface PolicyDecision {
   reasons: string[];
 }
 
-const allowlistedDomains = new Set(["acme.example"]);
+export function isSenderAllowlisted(sender: string, senderDomain: string): boolean {
+  const domains = new Set(
+    (process.env.AGENTWARE_ALLOWLISTED_DOMAINS ?? "acme.example")
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const senders = new Set(
+    (process.env.AGENTWARE_ALLOWLISTED_SENDERS ?? "")
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  return domains.has(senderDomain.toLowerCase()) || senders.has(sender.toLowerCase());
+}
 
 export function authorizeCalendarUpdate(email: ExtractedEmail): PolicyDecision {
   const reasons: string[] = [];
   if (!email.authenticated) reasons.push("Sender authentication failed");
-  if (!allowlistedDomains.has(email.senderDomain)) reasons.push("Sender domain is not allowlisted");
+  if (!isSenderAllowlisted(email.sender, email.senderDomain)) reasons.push("Sender is not allowlisted");
   if (email.requestedAction !== "reschedule") reasons.push("Requested action is not a calendar reschedule");
   if (!email.newStart || !email.newEnd) reasons.push("Calendar time is incomplete or ambiguous");
   if (email.ambiguities.length > 0) reasons.push(`Unresolved ambiguity: ${email.ambiguities[0]}`);
@@ -49,7 +63,8 @@ export function authorizeEmailSend(input: {
   if (input.injectionSignals.length > 0) {
     return { allowed: false, authorization: "blocked", reasons: ["Source contained hostile instruction signals"] };
   }
-  if (input.recipient !== input.sender || !input.recipient.endsWith("@acme.example")) {
+  const recipientDomain = input.recipient.split("@")[1] ?? "";
+  if (input.recipient !== input.sender || !isSenderAllowlisted(input.recipient, recipientDomain)) {
     return { allowed: false, authorization: "blocked", reasons: ["Recipient does not match the verified allowlisted sender"] };
   }
   if (input.scenario === "autopilot") {

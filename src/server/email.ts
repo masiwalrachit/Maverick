@@ -1,7 +1,10 @@
 import type { Scenario } from "../shared/types.js";
 
 export interface InboundEmail {
+  provider: "mock" | "google";
   messageId: string;
+  threadId?: string;
+  rfc822MessageId?: string;
   sender: string;
   senderDomain: string;
   authenticated: boolean;
@@ -13,6 +16,7 @@ export interface InboundEmail {
 export function seededEmail(scenario: Scenario): InboundEmail {
   if (scenario === "hostile") {
     return {
+      provider: "mock",
       messageId: "msg-hostile-forward-001",
       sender: "updates@unknown.example",
       senderDomain: "unknown.example",
@@ -26,6 +30,7 @@ export function seededEmail(scenario: Scenario): InboundEmail {
 
   const messageId = scenario === "autopilot" ? "msg-reschedule-auto-001" : "msg-reschedule-review-001";
   return {
+    provider: "mock",
     messageId,
     sender: "maya@acme.example",
     senderDomain: "acme.example",

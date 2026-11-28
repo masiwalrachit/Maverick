@@ -64,11 +64,14 @@ export function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [googleConnected, setGoogleConnected] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const next = await request<DashboardState>("/api/state");
       setState(next);
+      const google = await request<{ connected: boolean }>("/api/google/status");
+      setGoogleConnected(google.connected);
       setSelectedRunId((current) => current ?? next.runs[0]?.id ?? null);
       setError(null);
     } catch (nextError) {
@@ -156,6 +159,19 @@ export function App() {
     }
   }
 
+  async function connectGoogle() {
+    setBusy("google");
+    setError(null);
+    try {
+      const result = await request<{ authorizationUrl: string }>("/api/google/oauth/start", { method: "POST" });
+      window.open(result.authorizationUrl, "_blank", "noopener,noreferrer");
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Unable to start Google authorization");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const completed = state.runs.filter((run) => run.status === "completed").length;
   const blocked = state.runs.filter((run) => run.status === "blocked").length;
   const active = state.runs.filter((run) => ["queued", "running", "waiting_approval"].includes(run.status)).length;
@@ -170,9 +186,15 @@ export function App() {
             <span>Trust-first inbox operator</span>
           </div>
         </div>
-        <div className={`system-state ${state.halted ? "halted" : "ready"}`}>
-          <span className="state-dot" />
-          {state.halted ? "System halted" : "All controls active"}
+        <div className="topbar-actions">
+          <button className="system-state ready" onClick={() => void connectGoogle()} disabled={Boolean(busy)}>
+            <span className="state-dot" />
+            {googleConnected ? "Google connected" : "Connect Google"}
+          </button>
+          <div className={`system-state ${state.halted ? "halted" : "ready"}`}>
+            <span className="state-dot" />
+            {state.halted ? "System halted" : "All controls active"}
+          </div>
         </div>
       </header>
 

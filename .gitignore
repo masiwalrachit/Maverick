@@ -3,6 +3,7 @@ dist/
 dist-server/
 data/*.db
 data/*.db-*
+data/*.key
 .env
 .env.local
 .DS_Store

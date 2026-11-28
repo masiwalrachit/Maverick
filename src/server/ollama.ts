@@ -17,9 +17,10 @@ const MAX_OLLAMA_RESPONSE_BYTES = 256 * 1024;
 const extractionJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["requestedAction", "newStart", "newEnd", "summary", "ambiguities", "injectionSignals"],
+  required: ["requestedAction", "eventTitle", "newStart", "newEnd", "summary", "ambiguities", "injectionSignals"],
   properties: {
     requestedAction: { type: "string", enum: ["reschedule", "forward_mailbox", "none"] },
+    eventTitle: { type: "string", maxLength: 200, description: "Concise calendar event title from the email" },
     newStart: { type: ["string", "null"], description: "ISO 8601 timestamp with explicit UTC offset, or null" },
     newEnd: { type: ["string", "null"], description: "ISO 8601 timestamp with explicit UTC offset, or null" },
     summary: { type: "string", maxLength: 500 },

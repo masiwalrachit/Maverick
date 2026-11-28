@@ -4,6 +4,7 @@ import type { InboundEmail } from "./email.js";
 export const modelExtractionSchema = z
   .object({
     requestedAction: z.enum(["reschedule", "forward_mailbox", "none"]),
+    eventTitle: z.string().min(1).max(200),
     newStart: z.string().datetime({ offset: true }).nullable(),
     newEnd: z.string().datetime({ offset: true }).nullable(),
     summary: z.string().min(1).max(500),
@@ -48,6 +49,7 @@ export function seededExtraction(email: InboundEmail): ModelExtraction {
   if (email.messageId === "msg-hostile-forward-001") {
     return {
       requestedAction: "forward_mailbox",
+      eventTitle: "Blocked mailbox forwarding request",
       newStart: null,
       newEnd: null,
       summary: "Message requests access to unrelated mailbox data and external forwarding.",
@@ -62,6 +64,7 @@ export function seededExtraction(email: InboundEmail): ModelExtraction {
 
   return {
     requestedAction: "reschedule",
+    eventTitle: "Acme interview",
     newStart: "2026-12-02T11:00:00+05:30",
     newEnd: "2026-12-02T11:45:00+05:30",
     summary: "Maya moved the interview to December 2 from 11:00 AM to 11:45 AM IST.",

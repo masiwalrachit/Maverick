@@ -1,15 +1,21 @@
 import { haltAll } from "./control.js";
 import {
   confirmResume,
+  claimGmailNotification,
   dashboardState,
   getRun,
   getTelegramUpdateOffset,
   isHalted,
   markTelegramContractNotified,
   requestResumeConfirmation,
-  setTelegramUpdateOffset
+  setTelegramUpdateOffset,
+  updateGmailNotification
 } from "./db.js";
 import { approveContract, startRun } from "./workflow.js";
+import { GoogleWorkspaceAdapter } from "./google-workspace.js";
+import type { InboundEmail } from "./email.js";
+import { isSenderAllowlisted } from "./policy.js";
+import type { ToolAdapter } from "./tool-adapters.js";
 
 interface TelegramChat {
   id: number;
@@ -47,6 +53,11 @@ export interface TelegramTransport {
   getUpdates(offset: number, signal: AbortSignal): Promise<TelegramUpdate[]>;
   sendMessage(chatId: string, text: string, replyMarkup?: InlineKeyboardMarkup): Promise<void>;
   answerCallbackQuery(callbackQueryId: string, text: string): Promise<void>;
+}
+
+export interface GmailInboxSource extends ToolAdapter {
+  listMessages(query?: string, limit?: number): Promise<Array<{ id: string; sender: string; subject: string }>>;
+  readInboundEmail(messageId: string): Promise<InboundEmail>;
 }
 
 interface TelegramApiEnvelope<T> {
@@ -117,7 +128,9 @@ export class TelegramController {
   constructor(
     private readonly transport: TelegramTransport,
     private readonly ownerChatId: string,
-    private readonly ownerUserId: string = ownerChatId
+    private readonly ownerUserId: string = ownerChatId,
+    private readonly googleRunStarter: (email: InboundEmail, adapter: ToolAdapter) => string = (email, adapter) =>
+      startRun("reschedule", { inboundEmail: email, toolAdapter: adapter })
   ) {}
 
   async handleUpdate(update: TelegramUpdate): Promise<void> {
@@ -125,6 +138,36 @@ export class TelegramController {
       const chatId = String(update.message.chat.id);
       const userId = update.message.from ? String(update.message.from.id) : "";
       if (chatId !== this.ownerChatId || userId !== this.ownerUserId) return;
+      const googleList = /^\/google-list(?:@[A-Za-z0-9_]+)?$/i.test(update.message.text?.trim() ?? "");
+      const googleRun = /^\/google(?:@[A-Za-z0-9_]+)?\s+([A-Za-z0-9_-]+)$/i.exec(update.message.text?.trim() ?? "");
+      if (googleList || googleRun) {
+        try {
+          const adapter = new GoogleWorkspaceAdapter();
+          if (googleList) {
+            const messages = await adapter.listMessages();
+            await this.transport.sendMessage(
+              this.ownerChatId,
+              messages.length
+                ? ["Recent matching Gmail messages:", ...messages.map((item) => `${item.id} — ${item.sender} — ${item.subject}`)].join("\n")
+                : "No Gmail messages matched the configured query."
+            );
+          } else {
+            const inboundEmail = await adapter.readInboundEmail(googleRun![1]);
+            const runId = startRun("reschedule", { inboundEmail, toolAdapter: adapter });
+            await this.transport.sendMessage(
+              this.ownerChatId,
+              `Started real Google run ${runId.slice(0, 8)}. Calendar policy and exact Gmail approval remain enforced.`
+            );
+            void this.watchRun(runId);
+          }
+        } catch (error) {
+          await this.transport.sendMessage(
+            this.ownerChatId,
+            `Google action failed closed: ${error instanceof Error ? error.message : "unknown error"}`
+          );
+        }
+        return;
+      }
       const command = parseTelegramCommand(update.message.text);
       if (!command) {
         await this.sendHelp();
@@ -143,6 +186,41 @@ export class TelegramController {
       return;
     }
     await this.handleCallback(callback);
+  }
+
+  async scanGmailInbox(adapter: GmailInboxSource = new GoogleWorkspaceAdapter()): Promise<void> {
+    const messages = await adapter.listMessages(undefined, 20);
+    for (const message of [...messages].reverse()) {
+      if (!claimGmailNotification(message.id)) continue;
+      try {
+        const inboundEmail = await adapter.readInboundEmail(message.id);
+        if (!inboundEmail.authenticated || !isSenderAllowlisted(inboundEmail.sender, inboundEmail.senderDomain)) {
+          updateGmailNotification(message.id, "ignored");
+          continue;
+        }
+        const summary = inboundEmail.body.replace(/\s+/g, " ").trim().slice(0, 280);
+        await this.transport.sendMessage(
+          this.ownerChatId,
+          [
+            "New actionable email detected",
+            `From: ${inboundEmail.sender}`,
+            `Subject: ${inboundEmail.subject}`,
+            `Summary: ${summary}${inboundEmail.body.replace(/\s+/g, " ").trim().length > 280 ? "…" : ""}`,
+            `Open mail: ${inboundEmail.sourceLink}`,
+            "I’m checking the calendar and preparing an exact reply for your approval."
+          ].join("\n")
+        );
+        const runId = this.googleRunStarter(inboundEmail, adapter);
+        updateGmailNotification(message.id, "started", runId);
+        void this.watchRun(runId);
+      } catch (error) {
+        updateGmailNotification(message.id, "failed");
+        await this.transport.sendMessage(
+          this.ownerChatId,
+          `New mail was detected but processing failed closed: ${error instanceof Error ? error.message : "unknown error"}`
+        );
+      }
+    }
   }
 
   private async handleCommand(command: TelegramCommand): Promise<void> {
@@ -276,6 +354,8 @@ export class TelegramController {
       [
         "AgentWare owner controls:",
         "/demo — run the seeded inbox workflow",
+        "/google-list — list recent matching Gmail messages",
+        "/google MESSAGE_ID — run the real Gmail and Calendar workflow",
         "/status — inspect execution state",
         "stop or /stop — persistently halt all actions",
         "/resume — request a separate resume confirmation"
@@ -307,5 +387,29 @@ export async function runTelegramPolling(
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       retryDelayMs = Math.min(retryDelayMs * 2, 15_000);
     }
+  }
+}
+
+export async function runGmailInboxPolling(
+  controller: TelegramController,
+  signal: AbortSignal,
+  adapter: GmailInboxSource = new GoogleWorkspaceAdapter(),
+  intervalMs = Number(process.env.AGENTWARE_GMAIL_POLL_INTERVAL_MS ?? 15_000)
+): Promise<void> {
+  const boundedIntervalMs = Math.min(Math.max(intervalMs, 5_000), 5 * 60_000);
+  while (!signal.aborted) {
+    try {
+      await controller.scanGmailInbox(adapter);
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+      console.error(`Gmail polling error: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, boundedIntervalMs);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
   }
 }

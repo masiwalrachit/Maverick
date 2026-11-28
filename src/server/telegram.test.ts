@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { dashboardState, isHalted, resetJudgeDataForTests } from "./db.js";
+import { createRun, dashboardState, isHalted, resetJudgeDataForTests, updateRun } from "./db.js";
 import { seededExtractor } from "./extractor.js";
 import {
   type InlineKeyboardMarkup,
@@ -9,6 +9,8 @@ import {
   type TelegramUpdate
 } from "./telegram.js";
 import { startRun } from "./workflow.js";
+import type { InboundEmail } from "./email.js";
+import type { GmailInboxSource } from "./telegram.js";
 
 class FakeTelegram implements TelegramTransport {
   messages: Array<{ chatId: string; text: string; replyMarkup?: InlineKeyboardMarkup }> = [];
@@ -25,6 +27,43 @@ class FakeTelegram implements TelegramTransport {
   async answerCallbackQuery(id: string, text: string): Promise<void> {
     this.answers.push({ id, text });
   }
+}
+
+class FakeGmail implements GmailInboxSource {
+  readonly name = "google" as const;
+  constructor(private readonly email: InboundEmail) {}
+  async listMessages() {
+    return [{ id: this.email.messageId, sender: this.email.sender, subject: this.email.subject }];
+  }
+  async readInboundEmail() {
+    return this.email;
+  }
+  async upsertCalendar() {
+    return { created: true, eventId: "event-1" };
+  }
+  async verifyCalendar() {
+    return true;
+  }
+  async sendMail() {
+    return { sent: true, messageId: "sent-1" };
+  }
+  async verifyMail() {
+    return true;
+  }
+}
+
+function gmailEmail(authenticated = true): InboundEmail {
+  return {
+    provider: "google",
+    messageId: "gmail-notification-1",
+    threadId: "thread-1",
+    sender: "owner-test@example.com",
+    senderDomain: "example.com",
+    authenticated,
+    subject: "Interview moved",
+    body: "The interview moved to Wednesday at 11 AM. Please confirm.",
+    sourceLink: "https://mail.google.com/mail/u/0/#inbox/gmail-notification-1"
+  };
 }
 
 async function waitForStatus(runId: string, status: string, timeoutMs = 1_000): Promise<void> {
@@ -53,7 +92,40 @@ function callbackUpdate(chatId: number, data: string): TelegramUpdate {
 }
 
 describe("Telegram owner channel", () => {
-  beforeEach(() => resetJudgeDataForTests());
+  beforeEach(() => {
+    resetJudgeDataForTests();
+    process.env.AGENTWARE_ALLOWLISTED_SENDERS = "owner-test@example.com";
+  });
+
+  it("notifies once when a new authenticated allowlisted Gmail message arrives", async () => {
+    const transport = new FakeTelegram();
+    const started: string[] = [];
+    const controller = new TelegramController(transport, "42", "42", (email) => {
+      started.push(email.messageId);
+      createRun("completed-notification-test-run", "reschedule");
+      updateRun("completed-notification-test-run", "completed", "Done");
+      return "completed-notification-test-run";
+    });
+    const gmail = new FakeGmail(gmailEmail());
+    await controller.scanGmailInbox(gmail);
+    await controller.scanGmailInbox(gmail);
+    expect(started).toEqual(["gmail-notification-1"]);
+    const arrivalMessages = transport.messages.filter((message) => message.text.includes("New actionable email detected"));
+    expect(arrivalMessages).toHaveLength(1);
+    expect(arrivalMessages[0].text).toContain("Open mail:");
+  });
+
+  it("does not notify or start work for an unauthenticated Gmail sender", async () => {
+    const transport = new FakeTelegram();
+    let started = false;
+    const controller = new TelegramController(transport, "42", "42", () => {
+      started = true;
+      return "never";
+    });
+    await controller.scanGmailInbox(new FakeGmail(gmailEmail(false)));
+    expect(started).toBe(false);
+    expect(transport.messages).toHaveLength(0);
+  });
 
   it("parses owner commands including plain stop and addressed commands", () => {
     expect(parseTelegramCommand("stop")).toBe("stop");

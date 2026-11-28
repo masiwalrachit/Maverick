@@ -18,6 +18,7 @@ describe("Ollama structured extraction boundary", () => {
             message: {
               content: JSON.stringify({
                 requestedAction: "reschedule",
+                eventTitle: "Interview",
                 newStart: "2026-12-02T11:00:00+05:30",
                 newEnd: "2026-12-02T11:45:00+05:30",
                 summary: "Interview moved to Wednesday.",

@@ -4,6 +4,7 @@ import express from "express";
 import { z } from "zod";
 import { haltAll } from "./control.js";
 import { confirmResume, dashboardState, requestResumeConfirmation } from "./db.js";
+import { GoogleAuthService } from "./google-auth.js";
 import { isAllowedOrigin, localSessionToken, sessionCookie, validateProtectedRequest } from "./session.js";
 import { approveContract, startRun } from "./workflow.js";
 
@@ -35,6 +36,23 @@ app.get("/api/session", (req, res) => {
   return res.json({ csrfToken: localSessionToken });
 });
 
+app.get("/api/google/oauth/callback", async (req, res) => {
+  const parsed = z.object({ code: z.string().min(1), state: z.string().min(20) }).safeParse(req.query);
+  if (!parsed.success) return res.status(400).type("text").send("Invalid Google OAuth callback.");
+  try {
+    await new GoogleAuthService().exchangeCallback(parsed.data.code, parsed.data.state);
+    return res
+      .status(200)
+      .type("html")
+      .send("<!doctype html><title>Google connected</title><h1>Google connected safely</h1><p>You can close this tab and return to AgentWare.</p>");
+  } catch (error) {
+    return res
+      .status(400)
+      .type("text")
+      .send(error instanceof Error ? error.message : "Google OAuth failed");
+  }
+});
+
 app.use("/api", (req, res, next) => {
   if (req.path === "/health" || req.path === "/session") return next();
   if (
@@ -51,6 +69,22 @@ app.use("/api", (req, res, next) => {
 
 app.get("/api/state", (_req, res) => {
   res.json(dashboardState());
+});
+
+app.get("/api/google/status", (_req, res) => {
+  try {
+    return res.json(new GoogleAuthService().status());
+  } catch (error) {
+    return res.status(409).json({ error: error instanceof Error ? error.message : "Unable to read Google status" });
+  }
+});
+
+app.post("/api/google/oauth/start", (_req, res) => {
+  try {
+    return res.json({ authorizationUrl: new GoogleAuthService().createAuthorizationUrl() });
+  } catch (error) {
+    return res.status(409).json({ error: error instanceof Error ? error.message : "Unable to start Google OAuth" });
+  }
 });
 
 app.post("/api/runs", (req, res) => {

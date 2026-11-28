@@ -29,6 +29,8 @@ Trust boundaries exist between external content and structured extraction, model
 - Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
 - Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
 - Telegram control requires both the configured chat ID and sender user ID. A stop is immediate and persistent; resume requires a separate short-lived confirmation token that is invalidated after one attempt or any new stop.
+- Google OAuth authorization uses PKCE and one-time expiring state. Tokens are AES-256-GCM encrypted at rest with a separate mode-0600 key and never enter model prompts, client responses, traces, or logs.
+- Real Gmail sending uses a deterministic RFC Message-ID and searches Sent before retry. Real Calendar changes use a private source-message marker. Provider state is read back and verified after each write.
 
 ## Reportable Findings and Severity Context
 
