@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import express from "express";
 import { z } from "zod";
-import { appendAudit, dashboardState, setHalted } from "./db.js";
+import { haltAll } from "./control.js";
+import { confirmResume, dashboardState, requestResumeConfirmation } from "./db.js";
 import { isAllowedOrigin, localSessionToken, sessionCookie, validateProtectedRequest } from "./session.js";
 import { approveContract, startRun } from "./workflow.js";
 
@@ -77,17 +78,26 @@ app.post("/api/runs/:runId/approve", async (req, res) => {
 });
 
 app.post("/api/control/kill", (_req, res) => {
-  const state = dashboardState();
-  for (const run of state.runs.filter((candidate) => ["queued", "running", "waiting_approval"].includes(candidate.status))) {
-    appendAudit(run.id, "control.kill", { actor: "authenticated-user", scope: "global" });
-  }
-  setHalted(true);
+  haltAll("authenticated-user");
   res.json({ ok: true, halted: true });
 });
 
-app.post("/api/control/resume", (_req, res) => {
-  setHalted(false);
-  res.json({ ok: true, halted: false });
+app.post("/api/control/resume/request", (_req, res) => {
+  try {
+    const confirmationToken = requestResumeConfirmation("web-session");
+    return res.json({ ok: true, confirmationToken });
+  } catch (error) {
+    return res.status(409).json({ error: error instanceof Error ? error.message : "Unable to request resume" });
+  }
+});
+
+app.post("/api/control/resume/confirm", (req, res) => {
+  const parsed = z.object({ confirmationToken: z.string().regex(/^[a-f0-9]{32}$/) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid resume confirmation" });
+  if (!confirmResume("web-session", parsed.data.confirmationToken)) {
+    return res.status(409).json({ error: "Resume confirmation expired or did not match" });
+  }
+  return res.json({ ok: true, halted: false });
 });
 
 const distPath = resolve("dist");

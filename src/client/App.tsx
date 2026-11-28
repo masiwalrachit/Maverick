@@ -138,7 +138,16 @@ export function App() {
     setBusy(action);
     setError(null);
     try {
-      await request(`/api/control/${action}`, { method: "POST" });
+      if (action === "resume") {
+        const requested = await request<{ confirmationToken: string }>("/api/control/resume/request", { method: "POST" });
+        if (!window.confirm("Resume agent execution? New and retried tool actions will be allowed again.")) return;
+        await request("/api/control/resume/confirm", {
+          method: "POST",
+          body: JSON.stringify({ confirmationToken: requested.confirmationToken })
+        });
+      } else {
+        await request("/api/control/kill", { method: "POST" });
+      }
       await refresh();
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : `Unable to ${action}`);

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -74,6 +75,25 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
   INSERT OR IGNORE INTO control_state (id, halted, updated_at) VALUES (1, 0, datetime('now'));
+  CREATE TABLE IF NOT EXISTS control_confirmations (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token_hash TEXT NOT NULL,
+    requester TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS telegram_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    next_update_offset INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  INSERT OR IGNORE INTO telegram_state (id, next_update_offset, updated_at) VALUES (1, 0, datetime('now'));
+  CREATE TABLE IF NOT EXISTS telegram_notifications (
+    contract_id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(contract_id) REFERENCES action_contracts(id)
+  );
 `);
 
 const outboxColumns = db.prepare("PRAGMA table_info(outbox)").all() as Array<{ name: string }>;
@@ -311,10 +331,55 @@ export function setHalted(halted: boolean): void {
     new Date().toISOString()
   );
   if (halted) {
+    db.prepare("DELETE FROM control_confirmations").run();
     db.prepare(
       "UPDATE runs SET status = 'cancelled', current_step = 'Cancelled by global kill switch', updated_at = ? WHERE status IN ('queued', 'running', 'waiting_approval')"
     ).run(new Date().toISOString());
   }
+}
+
+export function requestResumeConfirmation(requester: string, ttlMs = 5 * 60_000): string {
+  if (!isHalted()) throw new Error("The system is already running");
+  const token = randomBytes(16).toString("hex");
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+  db.prepare(
+    "INSERT OR REPLACE INTO control_confirmations (id, token_hash, requester, expires_at, created_at) VALUES (1, ?, ?, ?, ?)"
+  ).run(sha256(token), requester, expiresAt, now.toISOString());
+  return token;
+}
+
+export function confirmResume(requester: string, token: string): boolean {
+  const row = db.prepare("SELECT * FROM control_confirmations WHERE id = 1").get() as
+    | { token_hash: string; requester: string; expires_at: string }
+    | undefined;
+  db.prepare("DELETE FROM control_confirmations").run();
+  if (!row || row.requester !== requester || row.token_hash !== sha256(token) || Date.parse(row.expires_at) < Date.now()) {
+    return false;
+  }
+  setHalted(false);
+  return true;
+}
+
+export function getTelegramUpdateOffset(): number {
+  const row = db.prepare("SELECT next_update_offset FROM telegram_state WHERE id = 1").get() as {
+    next_update_offset: number;
+  };
+  return Number(row.next_update_offset);
+}
+
+export function setTelegramUpdateOffset(offset: number): void {
+  db.prepare("UPDATE telegram_state SET next_update_offset = ?, updated_at = ? WHERE id = 1").run(
+    offset,
+    new Date().toISOString()
+  );
+}
+
+export function markTelegramContractNotified(contractId: string, chatId: string): boolean {
+  const result = db
+    .prepare("INSERT OR IGNORE INTO telegram_notifications (contract_id, chat_id, created_at) VALUES (?, ?, ?)")
+    .run(contractId, chatId, new Date().toISOString());
+  return Number(result.changes) === 1;
 }
 
 export function dashboardState(): DashboardState {
@@ -349,7 +414,9 @@ export function resetJudgeDataForTests(): void {
   if (process.env.NODE_ENV !== "test") throw new Error("Destructive reset is available only in isolated tests");
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.exec("DELETE FROM audit_events; DELETE FROM action_contracts; DELETE FROM outbox; DELETE FROM calendar_events; DELETE FROM runs;");
+    db.exec(
+      "DELETE FROM telegram_notifications; DELETE FROM audit_events; DELETE FROM action_contracts; DELETE FROM outbox; DELETE FROM calendar_events; DELETE FROM runs; DELETE FROM control_confirmations; UPDATE telegram_state SET next_update_offset = 0, updated_at = datetime('now') WHERE id = 1;"
+    );
     setHalted(false);
     db.exec("COMMIT");
   } catch (error) {

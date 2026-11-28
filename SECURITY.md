@@ -28,6 +28,7 @@ Trust boundaries exist between external content and structured extraction, model
 - Validation failures and ambiguous identity, date, recipient, or action data fail closed.
 - Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
 - Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
+- Telegram control requires both the configured chat ID and sender user ID. A stop is immediate and persistent; resume requires a separate short-lived confirmation token that is invalidated after one attempt or any new stop.
 
 ## Reportable Findings and Severity Context
 
