@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-server/
+data/*.db
+data/*.db-*
+.env
+.env.local
+.DS_Store
+coverage/
+*.log

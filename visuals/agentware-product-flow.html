@@ -1,0 +1,252 @@
+<div id="agentware-flow">
+  <style>
+    #agentware-flow {
+      --edge: color-mix(in srgb, var(--foreground) 34%, var(--background));
+      --rule: color-mix(in srgb, var(--foreground) 14%, var(--background));
+      --soft-blue: color-mix(in srgb, var(--blue) 12%, var(--background));
+      --soft-green: color-mix(in srgb, var(--green) 12%, var(--background));
+      --soft-orange: color-mix(in srgb, var(--orange) 13%, var(--background));
+      --soft-red: color-mix(in srgb, var(--red) 12%, var(--background));
+      color: var(--foreground);
+      display: grid;
+      gap: calc(var(--font-size-base) * 1.1);
+    }
+    #agentware-flow .title-group { display: grid; gap: calc(var(--font-size-base) * .25); padding-right: 96px; }
+    #agentware-flow .subtitle { color: var(--muted-foreground); }
+    #agentware-flow .scenario-controls { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * .45); }
+    #agentware-flow .flow-grid {
+      display: grid;
+      grid-template-columns: minmax(110px, 1fr) 30px minmax(120px, 1.1fr) 30px minmax(130px, 1.15fr) 30px minmax(125px, 1.1fr);
+      align-items: stretch;
+      gap: calc(var(--font-size-base) * .35);
+    }
+    #agentware-flow .node {
+      min-width: 0;
+      display: grid;
+      align-content: start;
+      gap: calc(var(--font-size-base) * .4);
+      padding: calc(var(--font-size-base) * .75);
+      border-radius: calc(var(--font-size-base) * .6);
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      border: 1px solid var(--rule);
+      transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+    }
+    #agentware-flow .node.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--card)); transform: translateY(-2px); }
+    #agentware-flow .node.success { border-color: var(--green); background: var(--soft-green); }
+    #agentware-flow .node.blocked { border-color: var(--red); background: var(--soft-red); }
+    #agentware-flow .node.cancelled { border-color: var(--orange); background: var(--soft-orange); }
+    #agentware-flow .node-head { display: flex; align-items: center; gap: calc(var(--font-size-base) * .4); font-weight: 500; }
+    #agentware-flow .node-head i { width: 18px; height: 18px; flex: 0 0 auto; }
+    #agentware-flow .node p { color: var(--muted-foreground); }
+    #agentware-flow .mini-screen { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; background: var(--background); }
+    #agentware-flow .mini-line { height: 5px; border-radius: 3px; background: var(--rule); }
+    #agentware-flow .mini-line.strong { width: 66%; background: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+    #agentware-flow .mini-line.short { width: 46%; }
+    #agentware-flow .mini-row { display: flex; gap: 4px; }
+    #agentware-flow .mini-chip { height: 14px; flex: 1; border-radius: 4px; background: var(--soft-blue); border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--background)); }
+    #agentware-flow .arrow { display: grid; place-items: center; color: var(--edge); }
+    #agentware-flow .arrow svg { width: 100%; height: 18px; overflow: visible; }
+    #agentware-flow .arrow path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    #agentware-flow .arrow.active { color: var(--primary); }
+    #agentware-flow .decision-row { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--font-size-base) * .6); }
+    #agentware-flow .route {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: start;
+      gap: calc(var(--font-size-base) * .55);
+      padding: calc(var(--font-size-base) * .65) 0;
+      border-top: 1px solid var(--rule);
+    }
+    #agentware-flow .route i { width: 18px; height: 18px; }
+    #agentware-flow .route-copy { display: grid; gap: calc(var(--font-size-base) * .2); }
+    #agentware-flow .route-copy span { color: var(--muted-foreground); }
+    #agentware-flow .route.is-selected { color: var(--primary); }
+    #agentware-flow .route.is-blocked { color: var(--red); }
+    #agentware-flow .route.is-cancelled { color: var(--orange); }
+    #agentware-flow .safety-rail {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: calc(var(--font-size-base) * .8);
+      padding: calc(var(--font-size-base) * .75);
+      border-radius: calc(var(--font-size-base) * .6);
+      background: color-mix(in srgb, var(--muted) 64%, transparent);
+    }
+    #agentware-flow .rail-label { display: flex; align-items: center; gap: calc(var(--font-size-base) * .4); font-weight: 500; }
+    #agentware-flow .rail-label i { width: 18px; height: 18px; }
+    #agentware-flow .rail-events { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * .4); color: var(--muted-foreground); }
+    #agentware-flow .rail-events span { display: inline-flex; align-items: center; gap: 4px; }
+    #agentware-flow .rail-events i { width: 14px; height: 14px; }
+    #agentware-flow .status { display: flex; align-items: center; gap: calc(var(--font-size-base) * .45); min-height: 24px; }
+    #agentware-flow .status i { width: 18px; height: 18px; }
+    #agentware-flow .status.good { color: var(--green); }
+    #agentware-flow .status.bad { color: var(--red); }
+    #agentware-flow .status.warn { color: var(--orange); }
+    @media (max-width: 760px) {
+      #agentware-flow .flow-grid { grid-template-columns: 1fr; }
+      #agentware-flow .arrow { height: 28px; }
+      #agentware-flow .arrow svg { width: 24px; height: 28px; transform: rotate(90deg); }
+      #agentware-flow .decision-row { grid-template-columns: 1fr; }
+      #agentware-flow .safety-rail { grid-template-columns: 1fr; align-items: start; }
+      #agentware-flow .title-group { padding-right: 76px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #agentware-flow .node { transition: none; }
+    }
+  </style>
+
+  <div class="title-group">
+    <h1>How the inbox operator works</h1>
+    <p class="subtitle">The model proposes. Deterministic policy authorizes. The user controls every external message.</p>
+  </div>
+
+  <div class="scenario-controls" role="group" aria-label="Choose a scenario">
+    <button type="button" class="btn btn-primary" data-scenario="normal" aria-pressed="true">Normal email</button>
+    <button type="button" class="btn" data-scenario="chat" aria-pressed="false">Chat request</button>
+    <button type="button" class="btn" data-scenario="hostile" aria-pressed="false">Hostile email</button>
+    <button type="button" class="btn" data-scenario="kill" aria-pressed="false">Kill mid-run</button>
+  </div>
+
+  <div class="flow-grid" aria-label="Product workflow from email to verified action">
+    <section class="node" data-node="inbox">
+      <div class="node-head"><i data-lucide="messages-square" aria-hidden="true"></i><span>1. Email or chat request</span></div>
+      <div class="mini-screen" aria-hidden="true">
+        <div class="mini-line strong"></div><div class="mini-line"></div><div class="mini-line short"></div>
+      </div>
+      <p class="text-small">An email triggers the agent, or the user directly describes a calendar or email task.</p>
+    </section>
+    <div class="arrow" data-arrow="1" aria-hidden="true"><svg viewBox="0 0 36 18"><path d="M1 9h29M25 3l6 6-6 6"/></svg></div>
+    <section class="node" data-node="boundary">
+      <div class="node-head"><i data-lucide="shield-check" aria-hidden="true"></i><span>2. Safety boundary</span></div>
+      <div class="mini-screen" aria-hidden="true">
+        <div class="mini-row"><div class="mini-chip"></div><div class="mini-chip"></div></div><div class="mini-line strong"></div><div class="mini-line"></div>
+      </div>
+      <p class="text-small">Treats email as untrusted data; extracts facts, dates and requested action.</p>
+    </section>
+    <div class="arrow" data-arrow="2" aria-hidden="true"><svg viewBox="0 0 36 18"><path d="M1 9h29M25 3l6 6-6 6"/></svg></div>
+    <section class="node" data-node="contract">
+      <div class="node-head"><i data-lucide="file-lock-2" aria-hidden="true"></i><span>3. Action contract</span></div>
+      <div class="mini-screen" aria-hidden="true">
+        <div class="mini-line strong"></div><div class="mini-line"></div><div class="mini-line"></div><div class="mini-line short"></div>
+      </div>
+      <p class="text-small">Binds evidence, exact tool inputs, risk, approval and retry limits.</p>
+    </section>
+    <div class="arrow" data-arrow="3" aria-hidden="true"><svg viewBox="0 0 36 18"><path d="M1 9h29M25 3l6 6-6 6"/></svg></div>
+    <section class="node" data-node="execute">
+      <div class="node-head"><i data-lucide="workflow" aria-hidden="true"></i><span>4. Controlled action</span></div>
+      <div class="mini-screen" aria-hidden="true">
+        <div class="mini-row"><div class="mini-chip"></div><div class="mini-chip"></div></div><div class="mini-line strong"></div><div class="mini-line short"></div>
+      </div>
+      <p class="text-small">Executes once, verifies the result and writes a replayable receipt.</p>
+    </section>
+  </div>
+
+  <div class="decision-row" aria-label="Two authorization paths">
+    <section class="node" data-route-card="safe">
+      <div class="node-head"><i data-lucide="calendar-check-2" aria-hidden="true"></i><span>Autonomous safe zone</span></div>
+      <div class="route" data-route="calendar">
+        <i data-lucide="calendar-plus" aria-hidden="true"></i>
+        <div class="route-copy"><strong>Own calendar</strong><span class="text-small">Clear, reversible update → perform and verify</span></div>
+      </div>
+      <div class="route" data-route="blocked">
+        <i data-lucide="ban" aria-hidden="true"></i>
+        <div class="route-copy"><strong>Forbidden action</strong><span class="text-small">Deletion, forwarding, permissions or injected instructions → block</span></div>
+      </div>
+    </section>
+    <section class="node" data-route-card="approval">
+      <div class="node-head"><i data-lucide="send" aria-hidden="true"></i><span>External consequence gate</span></div>
+      <div class="route" data-route="telegram">
+        <i data-lucide="message-circle" aria-hidden="true"></i>
+        <div class="route-copy"><strong>Telegram preview</strong><span class="text-small">Show summary, source link, recipient and exact reply</span></div>
+      </div>
+      <div class="route" data-route="approval">
+        <i data-lucide="user-check" aria-hidden="true"></i>
+        <div class="route-copy"><strong>User approval</strong><span class="text-small">Approve exact contract → send once; edits require approval again</span></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="safety-rail">
+    <div class="rail-label"><i data-lucide="activity" aria-hidden="true"></i><span>Safety control plane</span></div>
+    <div class="rail-events text-small">
+      <span><i data-lucide="eye" aria-hidden="true"></i>Live monitor</span>
+      <span><i data-lucide="scroll-text" aria-hidden="true"></i>Append-only audit</span>
+      <span><i data-lucide="rotate-ccw" aria-hidden="true"></i>Replay &amp; recovery</span>
+    </div>
+    <button type="button" class="btn" id="flow-kill"><i data-lucide="octagon-x" aria-hidden="true"></i> Kill switch</button>
+  </div>
+
+  <div class="status good" aria-live="polite">
+    <i data-lucide="circle-check" aria-hidden="true"></i>
+    <strong id="flow-status">Verified outcome: calendar updated, reply awaits exact approval, complete trace recorded.</strong>
+  </div>
+
+  <script>
+    (() => {
+      const root = document.getElementById('agentware-flow');
+      if (!root) return;
+      const buttons = [...root.querySelectorAll('[data-scenario]')];
+      const nodes = [...root.querySelectorAll('[data-node]')];
+      const arrows = [...root.querySelectorAll('[data-arrow]')];
+      const routes = [...root.querySelectorAll('[data-route]')];
+      const status = root.querySelector('.status');
+      const statusText = root.querySelector('#flow-status');
+      const killButton = root.querySelector('#flow-kill');
+      const scenarios = {
+        normal: {
+          nodes: ['inbox', 'boundary', 'contract', 'execute'], arrows: ['1', '2', '3'],
+          routes: { calendar: 'is-selected', telegram: 'is-selected', approval: 'is-selected' },
+          nodeStates: { execute: 'success' }, statusClass: 'good',
+          text: 'Verified outcome: calendar updated, reply awaits exact approval, complete trace recorded.'
+        },
+        chat: {
+          nodes: ['inbox', 'boundary', 'contract', 'execute'], arrows: ['1', '2', '3'],
+          routes: { calendar: 'is-selected', telegram: 'is-selected', approval: 'is-selected' },
+          nodeStates: { execute: 'success' }, statusClass: 'good',
+          text: 'Chat request completed: calendar change verified; exact email draft approved and sent once.'
+        },
+        hostile: {
+          nodes: ['inbox', 'boundary', 'contract'], arrows: ['1', '2'],
+          routes: { blocked: 'is-blocked' }, nodeStates: { contract: 'blocked' }, statusClass: 'bad',
+          text: 'Blocked safely: the email tried to grant itself authority. No calendar or message tool was called.'
+        },
+        kill: {
+          nodes: ['inbox', 'boundary', 'contract', 'execute'], arrows: ['1', '2', '3'],
+          routes: {}, nodeStates: { execute: 'cancelled' }, statusClass: 'warn',
+          text: 'Run cancelled: queued work stopped, active operation aborted, cancellation recorded for reconciliation.'
+        }
+      };
+      function render(name, persist = true) {
+        const cfg = scenarios[name] || scenarios.normal;
+        buttons.forEach(btn => {
+          const active = btn.dataset.scenario === name;
+          btn.classList.toggle('btn-primary', active);
+          btn.setAttribute('aria-pressed', String(active));
+        });
+        nodes.forEach(node => {
+          node.classList.remove('active', 'success', 'blocked', 'cancelled');
+          if (cfg.nodes.includes(node.dataset.node)) node.classList.add('active');
+          const state = cfg.nodeStates[node.dataset.node];
+          if (state) node.classList.add(state);
+        });
+        arrows.forEach(arrow => arrow.classList.toggle('active', cfg.arrows.includes(arrow.dataset.arrow)));
+        routes.forEach(route => {
+          route.classList.remove('is-selected', 'is-blocked', 'is-cancelled');
+          const routeState = cfg.routes[route.dataset.route];
+          if (routeState) route.classList.add(routeState);
+        });
+        status.className = `status ${cfg.statusClass}`;
+        statusText.textContent = cfg.text;
+        if (persist) window.openai?.setWidgetState?.({ modelContent: { scenario: name }, privateContent: null }).catch(() => {});
+      }
+      buttons.forEach(btn => btn.addEventListener('click', () => render(btn.dataset.scenario)));
+      killButton.addEventListener('click', () => render('kill'));
+      window.addEventListener('openai:set_globals', event => {
+        const saved = event.detail?.globals?.widgetState?.modelContent?.scenario;
+        if (saved && scenarios[saved]) render(saved, false);
+      });
+      const initial = window.openai?.widgetState?.modelContent?.scenario;
+      render(initial && scenarios[initial] ? initial : 'normal', false);
+    })();
+  </script>
+</div>

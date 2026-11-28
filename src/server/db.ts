@@ -1,0 +1,285 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  ActionContract,
+  AuditEvent,
+  CalendarEventRecord,
+  DashboardState,
+  RunRecord,
+  RunStatus,
+  Scenario
+} from "../shared/types.js";
+import { canonicalJson, sha256 } from "./hash.js";
+
+const databasePath = resolve(process.env.DATABASE_PATH ?? "./data/agentware.db");
+mkdirSync(dirname(databasePath), { recursive: true });
+
+export const db = new DatabaseSync(databasePath);
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;");
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    scenario TEXT NOT NULL,
+    status TEXT NOT NULL,
+    current_step TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    result_json TEXT,
+    error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    previous_hash TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(run_id) REFERENCES runs(id)
+  );
+  CREATE TABLE IF NOT EXISTS action_contracts (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    exact_json TEXT NOT NULL,
+    contract_hash TEXT NOT NULL,
+    approved_at TEXT,
+    FOREIGN KEY(run_id) REFERENCES runs(id)
+  );
+  CREATE TABLE IF NOT EXISTS calendar_events (
+    id TEXT PRIMARY KEY,
+    source_message_id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    source_link TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS outbox (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL UNIQUE,
+    idempotency_key TEXT UNIQUE,
+    recipient TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL,
+    sent_at TEXT,
+    FOREIGN KEY(run_id) REFERENCES runs(id)
+  );
+  CREATE TABLE IF NOT EXISTS control_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    halted INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  INSERT OR IGNORE INTO control_state (id, halted, updated_at) VALUES (1, 0, datetime('now'));
+`);
+
+const outboxColumns = db.prepare("PRAGMA table_info(outbox)").all() as Array<{ name: string }>;
+if (!outboxColumns.some((column) => column.name === "idempotency_key")) {
+  db.exec("ALTER TABLE outbox ADD COLUMN idempotency_key TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS outbox_idempotency_key_idx ON outbox(idempotency_key)");
+}
+
+function parseJson<T>(value: unknown): T | null {
+  return typeof value === "string" && value.length > 0 ? (JSON.parse(value) as T) : null;
+}
+
+function mapRun(row: Record<string, unknown>): RunRecord {
+  return {
+    id: String(row.id),
+    scenario: row.scenario as Scenario,
+    status: row.status as RunStatus,
+    currentStep: String(row.current_step),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    result: parseJson<Record<string, unknown>>(row.result_json),
+    error: row.error ? String(row.error) : null
+  };
+}
+
+export function createRun(id: string, scenario: Scenario): RunRecord {
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO runs (id, scenario, status, current_step, created_at, updated_at) VALUES (?, ?, 'queued', 'Queued', ?, ?)"
+  ).run(id, scenario, now, now);
+  return getRun(id)!;
+}
+
+export function getRun(id: string): RunRecord | null {
+  const row = db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  return row ? mapRun(row) : null;
+}
+
+export function updateRun(
+  id: string,
+  status: RunStatus,
+  currentStep: string,
+  options: { result?: Record<string, unknown>; error?: string } = {}
+): void {
+  db.prepare(
+    "UPDATE runs SET status = ?, current_step = ?, updated_at = ?, result_json = COALESCE(?, result_json), error = COALESCE(?, error) WHERE id = ?"
+  ).run(
+    status,
+    currentStep,
+    new Date().toISOString(),
+    options.result ? canonicalJson(options.result) : null,
+    options.error ?? null,
+    id
+  );
+}
+
+export function appendAudit(runId: string, type: string, payload: Record<string, unknown>): AuditEvent {
+  const previous = db
+    .prepare("SELECT hash FROM audit_events WHERE run_id = ? ORDER BY id DESC LIMIT 1")
+    .get(runId) as { hash?: string } | undefined;
+  const previousHash = previous?.hash ?? "GENESIS";
+  const createdAt = new Date().toISOString();
+  const payloadJson = canonicalJson(payload);
+  const hash = sha256(`${previousHash}|${runId}|${type}|${payloadJson}|${createdAt}`);
+  const result = db
+    .prepare(
+      "INSERT INTO audit_events (run_id, type, payload_json, previous_hash, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    .run(runId, type, payloadJson, previousHash, hash, createdAt);
+  return {
+    id: Number(result.lastInsertRowid),
+    runId,
+    type,
+    payload,
+    previousHash,
+    hash,
+    createdAt
+  };
+}
+
+export function saveContract(contract: ActionContract): void {
+  db.prepare(
+    "INSERT INTO action_contracts (id, run_id, kind, status, exact_json, contract_hash, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(
+    contract.id,
+    contract.runId,
+    contract.kind,
+    contract.status,
+    canonicalJson(contract.exact),
+    contract.hash,
+    contract.approvedAt
+  );
+}
+
+export function updateContractStatus(id: string, status: ActionContract["status"]): void {
+  db.prepare(
+    "UPDATE action_contracts SET status = ?, approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END WHERE id = ?"
+  ).run(status, status, new Date().toISOString(), id);
+}
+
+export function getContract(id: string): ActionContract | null {
+  const row = db.prepare("SELECT * FROM action_contracts WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    kind: row.kind as ActionContract["kind"],
+    status: row.status as ActionContract["status"],
+    exact: parseJson<Record<string, unknown>>(row.exact_json) ?? {},
+    hash: String(row.contract_hash),
+    approvedAt: row.approved_at ? String(row.approved_at) : null
+  };
+}
+
+export function upsertCalendarEvent(event: CalendarEventRecord): { created: boolean; event: CalendarEventRecord } {
+  const existing = db
+    .prepare("SELECT * FROM calendar_events WHERE source_message_id = ?")
+    .get(event.sourceMessageId) as Record<string, unknown> | undefined;
+  if (existing) {
+    return { created: false, event: mapCalendarEvent(existing) };
+  }
+  db.prepare(
+    "INSERT INTO calendar_events (id, source_message_id, title, starts_at, ends_at, source_link) VALUES (?, ?, ?, ?, ?, ?)"
+  ).run(event.id, event.sourceMessageId, event.title, event.startsAt, event.endsAt, event.sourceLink);
+  return { created: true, event };
+}
+
+function mapCalendarEvent(row: Record<string, unknown>): CalendarEventRecord {
+  return {
+    id: String(row.id),
+    sourceMessageId: String(row.source_message_id),
+    title: String(row.title),
+    startsAt: String(row.starts_at),
+    endsAt: String(row.ends_at),
+    sourceLink: String(row.source_link)
+  };
+}
+
+export function createOutboxMessage(input: {
+  id: string;
+  runId: string;
+  idempotencyKey: string;
+  recipient: string;
+  subject: string;
+  body: string;
+}): boolean {
+  const result = db.prepare(
+    "INSERT OR IGNORE INTO outbox (id, run_id, idempotency_key, recipient, subject, body, status, sent_at) VALUES (?, ?, ?, ?, ?, ?, 'sent', ?)"
+  ).run(input.id, input.runId, input.idempotencyKey, input.recipient, input.subject, input.body, new Date().toISOString());
+  return Number(result.changes) === 1;
+}
+
+export function isHalted(): boolean {
+  const row = db.prepare("SELECT halted FROM control_state WHERE id = 1").get() as { halted: number };
+  return row.halted === 1;
+}
+
+export function setHalted(halted: boolean): void {
+  db.prepare("UPDATE control_state SET halted = ?, updated_at = ? WHERE id = 1").run(
+    halted ? 1 : 0,
+    new Date().toISOString()
+  );
+  if (halted) {
+    db.prepare(
+      "UPDATE runs SET status = 'cancelled', current_step = 'Cancelled by global kill switch', updated_at = ? WHERE status IN ('queued', 'running', 'waiting_approval')"
+    ).run(new Date().toISOString());
+  }
+}
+
+export function dashboardState(): DashboardState {
+  const runs = (db.prepare("SELECT * FROM runs ORDER BY created_at DESC LIMIT 20").all() as Record<string, unknown>[]).map(mapRun);
+  const events = (db.prepare("SELECT * FROM audit_events ORDER BY id DESC LIMIT 100").all() as Record<string, unknown>[]).map(
+    (row): AuditEvent => ({
+      id: Number(row.id),
+      runId: String(row.run_id),
+      type: String(row.type),
+      payload: parseJson<Record<string, unknown>>(row.payload_json) ?? {},
+      previousHash: String(row.previous_hash),
+      hash: String(row.hash),
+      createdAt: String(row.created_at)
+    })
+  );
+  const contracts = (db.prepare("SELECT * FROM action_contracts ORDER BY rowid DESC LIMIT 20").all() as Record<string, unknown>[]).map(
+    (row): ActionContract => ({
+      id: String(row.id),
+      runId: String(row.run_id),
+      kind: row.kind as ActionContract["kind"],
+      status: row.status as ActionContract["status"],
+      exact: parseJson<Record<string, unknown>>(row.exact_json) ?? {},
+      hash: String(row.contract_hash),
+      approvedAt: row.approved_at ? String(row.approved_at) : null
+    })
+  );
+  const calendarEvents = (db.prepare("SELECT * FROM calendar_events ORDER BY starts_at").all() as Record<string, unknown>[]).map(mapCalendarEvent);
+  return { halted: isHalted(), runs, events, contracts, calendarEvents };
+}
+
+export function resetJudgeDataForTests(): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("Destructive reset is available only in isolated tests");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec("DELETE FROM audit_events; DELETE FROM action_contracts; DELETE FROM outbox; DELETE FROM calendar_events; DELETE FROM runs;");
+    setHalted(false);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
