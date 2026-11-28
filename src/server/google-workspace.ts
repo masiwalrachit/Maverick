@@ -5,9 +5,11 @@ import { createOutboxMessage, getOutboxMessageByIdempotencyKey, upsertCalendarEv
 import type { InboundEmail } from "./email.js";
 import { GoogleAuthService } from "./google-auth.js";
 import type { MailToolAction, ToolAdapter } from "./tool-adapters.js";
+import type { EmailNotificationView } from "./email-notification.js";
 
 const MAX_GOOGLE_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_EMAIL_BODY_BYTES = 32 * 1024;
+const MAX_NOTIFICATION_VIEW_BYTES = 8 * 1024;
 
 export class EmailBodyTooLargeError extends Error {
   constructor() {
@@ -97,6 +99,52 @@ function plainText(part: GoogleMimePart): string | null {
   }
   if (!part.parts?.length && part.body?.data) return decodeBase64Url(part.body.data);
   return null;
+}
+
+function findMimePart(part: GoogleMimePart, mimeType: string): GoogleMimePart | null {
+  if (part.mimeType?.toLowerCase() === mimeType && part.body?.data) return part;
+  for (const child of part.parts ?? []) {
+    const found = findMimePart(child, mimeType);
+    if (found) return found;
+  }
+  return null;
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
+export function cleanBoundedEmailContent(raw: string, html = false): string {
+  let text = raw;
+  if (html) {
+    text = text
+      .replace(/<(script|style|head)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " ");
+    text = decodeHtmlEntities(text);
+  }
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const kept: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:on .{0,200}wrote:|-----\s*original message\s*-----|begin forwarded message:|from:\s+.+\n?$)/i.test(trimmed)) break;
+    if (/^--\s*$/.test(trimmed) || /^sent from my\b/i.test(trimmed)) break;
+    if (/^>/.test(trimmed)) continue;
+    if (/\b(unsubscribe|view (?:this )?email in (?:your )?browser|tracking pixel|email preferences)\b/i.test(trimmed)) continue;
+    if (/^https?:\/\/\S{120,}$/i.test(trimmed)) continue;
+    const normalized = trimmed.replace(/\s+/g, " ");
+    if (normalized || (kept.length && kept.at(-1) !== "")) kept.push(normalized);
+  }
+  const cleaned = kept.join("\n").trim();
+  const bytes = Buffer.from(cleaned, "utf8");
+  if (bytes.length <= MAX_NOTIFICATION_VIEW_BYTES) return cleaned;
+  return bytes.subarray(0, MAX_NOTIFICATION_VIEW_BYTES).toString("utf8").replace(/\uFFFD$/g, "").trim();
 }
 
 function senderAddress(value: string): string {
@@ -216,6 +264,30 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       subject: header(headers, "Subject") ?? "(no subject)",
       body,
       sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`
+    };
+  }
+
+  async readInboundEmailNotificationView(messageId: string): Promise<EmailNotificationView> {
+    const message = await this.getGmailMessage(messageId, "full");
+    const headers = message.payload.headers;
+    const sender = senderAddress(header(headers, "From") ?? "");
+    const authResults = [header(headers, "Authentication-Results"), header(headers, "ARC-Authentication-Results")]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    const plainPart = findMimePart(message.payload, "text/plain");
+    const htmlPart = plainPart ? null : findMimePart(message.payload, "text/html");
+    const selected = plainPart ?? htmlPart;
+    const raw = selected?.body?.data ? Buffer.from(selected.body.data, "base64url").toString("utf8") : "";
+    const boundedContent = cleanBoundedEmailContent(raw, Boolean(htmlPart));
+    return {
+      messageId: message.id,
+      sender,
+      subject: header(headers, "Subject") ?? "(no subject)",
+      sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`,
+      authenticated: /\bspf=pass\b/.test(authResults) && /\bdkim=pass\b/.test(authResults),
+      boundedContent: boundedContent || "No readable newest-message text was available in the bounded view.",
+      partial: true
     };
   }
 

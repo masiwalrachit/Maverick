@@ -13,6 +13,7 @@ import type { InboundEmail } from "./email.js";
 import type { GmailInboxSource } from "./telegram.js";
 import type { ConversationParser } from "./conversation.js";
 import { EmailBodyTooLargeError } from "./google-workspace.js";
+import type { EmailNotificationClassifier, EmailNotificationDecision } from "./email-notification.js";
 
 class FakeTelegram implements TelegramTransport {
   messages: Array<{ chatId: string; text: string; replyMarkup?: InlineKeyboardMarkup }> = [];
@@ -33,12 +34,23 @@ class FakeTelegram implements TelegramTransport {
 
 class FakeGmail implements GmailInboxSource {
   readonly name = "google" as const;
-  constructor(private readonly email: InboundEmail) {}
+  constructor(protected readonly email: InboundEmail) {}
   async listMessages() {
     return [{ id: this.email.messageId, sender: this.email.sender, subject: this.email.subject }];
   }
   async readInboundEmail() {
     return this.email;
+  }
+  async readInboundEmailNotificationView() {
+    return {
+      messageId: this.email.messageId,
+      sender: this.email.sender,
+      subject: this.email.subject,
+      sourceLink: this.email.sourceLink,
+      authenticated: this.email.authenticated,
+      boundedContent: this.email.body.slice(0, 8 * 1024),
+      partial: true as const
+    };
   }
   async upsertCalendar() {
     return { created: true, eventId: "event-1" };
@@ -90,6 +102,20 @@ const emailConversationParser: ConversationParser = {
   }
 };
 
+function notificationClassifier(decision: EmailNotificationDecision): EmailNotificationClassifier {
+  return { async classify() { return decision; } };
+}
+
+const suppressedNotification: EmailNotificationDecision = {
+  notifyUser: false,
+  importance: "low",
+  shortSummary: "A routine promotional newsletter.",
+  reason: "Promotional content",
+  actionableRequest: null,
+  deadline: null,
+  possibleReplies: []
+};
+
 async function waitForStatus(runId: string, status: string, timeoutMs = 1_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -134,7 +160,7 @@ describe("Telegram owner channel", () => {
     await controller.scanGmailInbox(gmail);
     await controller.scanGmailInbox(gmail);
     expect(started).toEqual(["gmail-notification-1"]);
-    const arrivalMessages = transport.messages.filter((message) => message.text.includes("New actionable email detected"));
+    const arrivalMessages = transport.messages.filter((message) => message.text.includes("New email from owner-test@example.com"));
     expect(arrivalMessages).toHaveLength(1);
     expect(arrivalMessages[0].text).toContain("Open mail:");
   });
@@ -151,15 +177,45 @@ describe("Telegram owner channel", () => {
     expect(transport.messages).toHaveLength(0);
   });
 
-  it("turns an oversized email into a one-time safe skip notice instead of a retried failure", async () => {
+  it("notifies once for important oversized mail without starting tool work", async () => {
     const transport = new FakeTelegram();
-    const controller = new TelegramController(transport, "42");
-    const gmail = new LargeGmail(gmailEmail());
+    let started = false;
+    const controller = new TelegramController(
+      transport,
+      "42",
+      "42",
+      () => { started = true; return "never"; },
+      emailConversationParser,
+      notificationClassifier(suppressedNotification)
+    );
+    const important = { ...gmailEmail(), subject: "Security alert: new sign-in", body: "A new sign-in was detected. Review your account." };
+    const gmail = new LargeGmail(important);
     await controller.scanGmailInbox(gmail);
     await controller.scanGmailInbox(gmail);
     expect(transport.messages).toHaveLength(1);
-    expect(transport.messages[0].text).toContain("Large email detected");
-    expect(transport.messages[0].text).toContain("automatic actions skipped");
+    expect(transport.messages[0].text).toContain("New email from owner-test@example.com");
+    expect(transport.messages[0].text).toContain("Security alert");
+    expect(transport.messages[0].text).not.toContain("32 KiB");
+    expect(started).toBe(false);
+  });
+
+  it("suppresses an oversized promotion once and never starts tool work", async () => {
+    const transport = new FakeTelegram();
+    let started = false;
+    const controller = new TelegramController(
+      transport,
+      "42",
+      "42",
+      () => { started = true; return "never"; },
+      emailConversationParser,
+      notificationClassifier(suppressedNotification)
+    );
+    const promotion = { ...gmailEmail(), subject: "Weekend sale", body: "Save 40 percent on selected plans." };
+    const gmail = new LargeGmail(promotion);
+    await controller.scanGmailInbox(gmail);
+    await controller.scanGmailInbox(gmail);
+    expect(transport.messages).toHaveLength(0);
+    expect(started).toBe(false);
   });
 
   it("parses owner commands including plain stop and addressed commands", () => {

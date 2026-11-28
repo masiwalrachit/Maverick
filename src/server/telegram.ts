@@ -13,10 +13,18 @@ import {
   updateGmailNotification
 } from "./db.js";
 import { approveContract, rejectContract, startRun } from "./workflow.js";
-import { EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
+import { cleanBoundedEmailContent, EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
 import type { InboundEmail } from "./email.js";
 import { isSenderAllowlisted } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
+import {
+  forcedNotificationReason,
+  formatEmailNotification,
+  OllamaEmailNotificationClassifier,
+  safeNotificationFallback,
+  type EmailNotificationClassifier,
+  type EmailNotificationView
+} from "./email-notification.js";
 import {
   OllamaConversationParser,
   approveOwnerCalendarReschedule,
@@ -67,6 +75,7 @@ export interface TelegramTransport {
 export interface GmailInboxSource extends ToolAdapter {
   listMessages(query?: string, limit?: number): Promise<Array<{ id: string; sender: string; subject: string }>>;
   readInboundEmail(messageId: string): Promise<InboundEmail>;
+  readInboundEmailNotificationView(messageId: string): Promise<EmailNotificationView>;
 }
 
 interface TelegramApiEnvelope<T> {
@@ -140,7 +149,8 @@ export class TelegramController {
     private readonly ownerUserId: string = ownerChatId,
     private readonly googleRunStarter: (email: InboundEmail, adapter: ToolAdapter) => string = (email, adapter) =>
       startRun("reschedule", { inboundEmail: email, toolAdapter: adapter }),
-    private readonly conversationParser: ConversationParser = new OllamaConversationParser()
+    private readonly conversationParser: ConversationParser = new OllamaConversationParser(),
+    private readonly notificationClassifier: EmailNotificationClassifier = new OllamaEmailNotificationClassifier()
   ) {}
 
   async handleUpdate(update: TelegramUpdate): Promise<void> {
@@ -275,14 +285,14 @@ export class TelegramController {
           updateGmailNotification(message.id, "ignored");
           continue;
         }
-        const summary = inboundEmail.body.replace(/\s+/g, " ").trim().slice(0, 280);
+        const summary = cleanBoundedEmailContent(inboundEmail.body).replace(/\s+/g, " ").trim().slice(0, 280);
         await this.transport.sendMessage(
           this.ownerChatId,
           [
-            "New actionable email detected",
-            `From: ${inboundEmail.sender}`,
+            `New email from ${inboundEmail.sender}`,
             `Subject: ${inboundEmail.subject}`,
             `Summary: ${summary}${inboundEmail.body.replace(/\s+/g, " ").trim().length > 280 ? "…" : ""}`,
+            "Importance: high — authenticated allowlisted message with a possible action",
             `Open mail: ${inboundEmail.sourceLink}`,
             "I’m checking the calendar and preparing an exact reply for your approval."
           ].join("\n")
@@ -292,17 +302,7 @@ export class TelegramController {
         void this.watchRun(runId);
       } catch (error) {
         if (error instanceof EmailBodyTooLargeError) {
-          updateGmailNotification(message.id, "ignored");
-          await this.transport.sendMessage(
-            this.ownerChatId,
-            [
-              "Large email detected — automatic actions skipped",
-              `From: ${message.sender}`,
-              `Subject: ${message.subject}`,
-              "Reason: the text body exceeds the safe 32 KiB extraction limit.",
-              `Open mail: https://mail.google.com/mail/u/0/#inbox/${message.id}`
-            ].join("\n")
-          );
+          await this.handleLargeEmailNotification(message, adapter);
           continue;
         }
         updateGmailNotification(message.id, "failed");
@@ -311,6 +311,37 @@ export class TelegramController {
           `New mail was detected but processing failed closed: ${error instanceof Error ? error.message : "unknown error"}`
         );
       }
+    }
+  }
+
+  private async handleLargeEmailNotification(
+    message: { id: string; sender: string; subject: string },
+    adapter: GmailInboxSource
+  ): Promise<void> {
+    let view: EmailNotificationView = {
+      messageId: message.id,
+      sender: message.sender,
+      subject: message.subject,
+      sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`,
+      authenticated: false,
+      boundedContent: "This large email requires review in Gmail.",
+      partial: true
+    };
+    try {
+      view = await adapter.readInboundEmailNotificationView(message.id);
+      const decision = await this.notificationClassifier.classify(view);
+      const forcedReason = forcedNotificationReason(view);
+      updateGmailNotification(message.id, "ignored");
+      if (forcedReason || decision.notifyUser) {
+        await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(view, decision, forcedReason));
+      }
+    } catch (error) {
+      updateGmailNotification(message.id, "ignored");
+      const fallback = safeNotificationFallback(
+        view,
+        "Automatic notification classification was unavailable; review recommended."
+      );
+      await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(view, fallback, null));
     }
   }
 

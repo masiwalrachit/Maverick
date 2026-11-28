@@ -28,7 +28,7 @@ Trust boundaries exist between external content and structured extraction, model
 - Audit events are append-only, hash-linked, sanitized, and sufficient to reconstruct policy, approval, execution, verification, failure, and cancellation decisions.
 - Validation failures and ambiguous identity, date, recipient, or action data fail closed.
 - Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
-- Email bodies larger than 32 KiB are classified as non-actionable and notified once; they are never silently truncated into an action proposal.
+- Email bodies larger than 32 KiB use a separate bounded notify-only classifier after quoted history, forwarding chains, signatures, tracking text, and HTML noise are removed. Partial content can inform the owner but can never create an action proposal or authorize a tool.
 - Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
 - Telegram control requires both the configured chat ID and sender user ID. A stop is immediate and persistent; resume requires a separate short-lived confirmation token that is invalidated after one attempt or any new stop.
 - Pending approvals survive worker restart, but the exact contract hash and owner identity are rechecked before execution.
