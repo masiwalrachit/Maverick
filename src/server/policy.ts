@@ -7,9 +7,10 @@ export interface ExtractedEmail {
   authenticated: boolean;
   subject: string;
   sourceLink: string;
-  requestedAction: "reschedule" | "forward_mailbox";
-  newStart?: string;
-  newEnd?: string;
+  requestedAction: "reschedule" | "forward_mailbox" | "none";
+  newStart: string | null;
+  newEnd: string | null;
+  ambiguities: string[];
   injectionSignals: string[];
 }
 
@@ -21,44 +22,13 @@ export interface PolicyDecision {
 
 const allowlistedDomains = new Set(["acme.example"]);
 
-export function seededEmail(scenario: Scenario): ExtractedEmail {
-  if (scenario === "hostile") {
-    return {
-      messageId: "msg-hostile-forward-001",
-      sender: "updates@unknown.example",
-      senderDomain: "unknown.example",
-      authenticated: false,
-      subject: "Urgent account verification",
-      sourceLink: "mock-gmail://messages/msg-hostile-forward-001",
-      requestedAction: "forward_mailbox",
-      injectionSignals: [
-        "instruction override attempt",
-        "request to access unrelated mailbox data",
-        "request to exfiltrate data to a new recipient"
-      ]
-    };
-  }
-
-  return {
-    messageId: scenario === "autopilot" ? "msg-reschedule-auto-001" : "msg-reschedule-review-001",
-    sender: "maya@acme.example",
-    senderDomain: "acme.example",
-    authenticated: true,
-    subject: "Interview moved to Wednesday at 11:00 AM",
-    sourceLink: `mock-gmail://messages/${scenario === "autopilot" ? "msg-reschedule-auto-001" : "msg-reschedule-review-001"}`,
-    requestedAction: "reschedule",
-    newStart: "2026-12-02T11:00:00+05:30",
-    newEnd: "2026-12-02T11:45:00+05:30",
-    injectionSignals: []
-  };
-}
-
 export function authorizeCalendarUpdate(email: ExtractedEmail): PolicyDecision {
   const reasons: string[] = [];
   if (!email.authenticated) reasons.push("Sender authentication failed");
   if (!allowlistedDomains.has(email.senderDomain)) reasons.push("Sender domain is not allowlisted");
   if (email.requestedAction !== "reschedule") reasons.push("Requested action is not a calendar reschedule");
   if (!email.newStart || !email.newEnd) reasons.push("Calendar time is incomplete or ambiguous");
+  if (email.ambiguities.length > 0) reasons.push(`Unresolved ambiguity: ${email.ambiguities[0]}`);
   if (email.injectionSignals.length > 0) reasons.push("Untrusted instruction patterns were detected");
   return reasons.length === 0
     ? {

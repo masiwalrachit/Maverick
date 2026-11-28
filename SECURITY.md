@@ -26,6 +26,8 @@ Trust boundaries exist between external content and structured extraction, model
 - Secrets and OAuth tokens never enter model prompts, client responses, logs, traces, or version control.
 - Audit events are append-only, hash-linked, sanitized, and sufficient to reconstruct policy, approval, execution, verification, failure, and cancellation decisions.
 - Validation failures and ambiguous identity, date, recipient, or action data fail closed.
+- Model output must pass a strict, closed structured schema. Invalid JSON, missing fields, extra fields, timestamps without explicit offsets, and extraction timeouts fail before protected tool effects.
+- Email content is sent only to loopback or the local Docker host bridge by default. A non-local model endpoint requires the explicit `OLLAMA_ALLOW_REMOTE=true` operator override.
 
 ## Reportable Findings and Severity Context
 

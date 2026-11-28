@@ -10,8 +10,9 @@ The language model proposes structured facts and drafts. It cannot grant permiss
 - Express API and persistent in-process workflow worker
 - SQLite state for runs, contracts, approvals, calendar records, outbox records, control state, and audit events
 - Seeded Gmail and Calendar adapters for judge mode
+- Local Ollama `qwen3:8b` structured extractor with strict schema validation and bounded deadlines
 - Deterministic policy engine and content-bound action contracts
 
 ## Models and Cost
 
-The model adapter will use structured output and a configurable model name. Judge mode remains runnable without personal credentials. Runtime token and cost accounting will be stored with each model event once the adapter is enabled.
+The model adapter uses Ollama structured output with a configurable model name. Trusted sender identity and authentication stay outside the model prompt. Judge mode remains runnable without personal credentials. Model duration and boundary decisions are stored in the audit trace; token accounting will be added when provider adapters are enabled.

@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { ActionContract, CalendarEventRecord, Scenario } from "../shared/types.js";
 import {
   appendAudit,
   createOutboxMessage,
   createRun,
+  getCalendarEventBySourceMessageId,
   getContract,
+  getOutboxMessageByIdempotencyKey,
   getRun,
   isHalted,
   saveContract,
@@ -12,20 +15,53 @@ import {
   updateRun,
   upsertCalendarEvent
 } from "./db.js";
+import { seededEmail } from "./email.js";
+import type { EmailExtractor } from "./extractor.js";
 import { hashObject } from "./hash.js";
-import { authorizeCalendarUpdate, authorizeEmailSend, seededEmail } from "./policy.js";
+import { OllamaExtractor } from "./ollama.js";
+import { authorizeCalendarUpdate, authorizeEmailSend, type ExtractedEmail } from "./policy.js";
 
 class CancelledError extends Error {}
 
+export interface WorkflowOptions {
+  extractor?: EmailExtractor;
+  extractionTimeoutMs?: number;
+  stepDelayMs?: number;
+}
+
 const TERMINAL = new Set(["completed", "blocked", "cancelled", "failed"]);
+const runStepDelays = new Map<string, number>();
+
+const exactMessageSchema = z
+  .object({
+    tool: z.literal("mail.send"),
+    to: z.array(z.string().email()).length(1),
+    cc: z.array(z.string()).max(0),
+    bcc: z.array(z.string()).max(0),
+    subject: z.string().min(1).max(500),
+    body: z.string().min(1).max(10_000),
+    attachments: z.array(z.string()).max(0),
+    sourceMessageId: z.string().min(1),
+    scenario: z.enum(["reschedule", "autopilot", "hostile"]),
+    verifiedSender: z.string().email(),
+    injectionSignals: z.array(z.string()),
+    authorization: z
+      .object({
+        allowed: z.boolean(),
+        authorization: z.enum(["safe_zone", "standing_rule", "exact_approval", "blocked"]),
+        reasons: z.array(z.string())
+      })
+      .strict()
+  })
+  .strict();
 
 function ensureActive(runId: string): void {
   const run = getRun(runId);
   if (!run || TERMINAL.has(run.status) || isHalted()) throw new CancelledError("Run is cancelled or globally halted");
 }
 
-async function pause(runId: string, milliseconds = 550): Promise<void> {
-  const end = Date.now() + milliseconds;
+async function pause(runId: string): Promise<void> {
+  const end = Date.now() + (runStepDelays.get(runId) ?? 550);
   while (Date.now() < end) {
     ensureActive(runId);
     await new Promise((resolve) => setTimeout(resolve, Math.min(100, end - Date.now())));
@@ -47,36 +83,91 @@ function makeContract(input: Omit<ActionContract, "id" | "hash" | "approvedAt">)
   return { ...input, id, hash, approvedAt: null };
 }
 
-export function startRun(scenario: Scenario): string {
+function replySlot(isoTimestamp: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(new Date(isoTimestamp));
+}
+
+export function startRun(scenario: Scenario, options: WorkflowOptions = {}): string {
   if (isHalted()) throw new Error("The system is halted. Resume it before starting a run.");
   const runId = randomUUID();
+  const extractor = options.extractor ?? new OllamaExtractor();
+  runStepDelays.set(runId, options.stepDelayMs ?? 550);
   createRun(runId, scenario);
-  appendAudit(runId, "run.created", { scenario, actor: "judge-mode" });
-  void executeRun(runId, scenario);
+  appendAudit(runId, "run.created", { scenario, actor: "judge-mode", extractor: extractor.name });
+  void executeRun(runId, scenario, extractor, options.extractionTimeoutMs ?? 30_000);
   return runId;
 }
 
-async function executeRun(runId: string, scenario: Scenario): Promise<void> {
+async function executeRun(
+  runId: string,
+  scenario: Scenario,
+  extractor: EmailExtractor,
+  extractionTimeoutMs: number
+): Promise<void> {
   try {
     await step(runId, "Reading permitted email thread", { scope: "single_thread" });
-    const email = seededEmail(scenario);
+    const inbound = seededEmail(scenario);
     appendAudit(runId, "email.read", {
-      messageId: email.messageId,
-      sender: email.sender,
-      subject: email.subject,
-      sourceLink: email.sourceLink
+      messageId: inbound.messageId,
+      sender: inbound.sender,
+      authenticated: inbound.authenticated,
+      subject: inbound.subject,
+      sourceLink: inbound.sourceLink
     });
 
-    await step(runId, "Extracting structured facts", { boundary: "untrusted_email_to_schema" });
-    appendAudit(runId, "email.extracted", {
-      requestedAction: email.requestedAction,
-      newStart: email.newStart ?? null,
-      newEnd: email.newEnd ?? null,
-      injectionSignals: email.injectionSignals
+    await step(runId, "Extracting structured facts", {
+      boundary: "untrusted_email_to_schema",
+      extractor: extractor.name,
+      timeoutMs: extractionTimeoutMs
     });
+    const extractionStarted = Date.now();
+    appendAudit(runId, "model.extraction.started", { extractor: extractor.name, schema: "email-extraction-v1" });
+    let modelFacts;
+    try {
+      modelFacts = await extractor.extract(inbound, { timeoutMs: extractionTimeoutMs });
+    } catch (error) {
+      appendAudit(runId, "model.extraction.failed", {
+        extractor: extractor.name,
+        errorType: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : "Unknown extraction failure",
+        failedClosed: true
+      });
+      throw error;
+    }
+    appendAudit(runId, "model.extraction.completed", {
+      extractor: extractor.name,
+      durationMs: Date.now() - extractionStarted,
+      requestedAction: modelFacts.requestedAction,
+      newStart: modelFacts.newStart,
+      newEnd: modelFacts.newEnd,
+      ambiguities: modelFacts.ambiguities,
+      injectionSignals: modelFacts.injectionSignals
+    });
+
+    const email: ExtractedEmail = {
+      messageId: inbound.messageId,
+      sender: inbound.sender,
+      senderDomain: inbound.senderDomain,
+      authenticated: inbound.authenticated,
+      subject: inbound.subject,
+      sourceLink: inbound.sourceLink,
+      requestedAction: modelFacts.requestedAction,
+      newStart: modelFacts.newStart,
+      newEnd: modelFacts.newEnd,
+      ambiguities: modelFacts.ambiguities,
+      injectionSignals: modelFacts.injectionSignals
+    };
 
     const calendarDecision = authorizeCalendarUpdate(email);
-    appendAudit(runId, "policy.calendar", { ...calendarDecision });
+    appendAudit(runId, "policy.calendar", { phase: "proposal", ...calendarDecision });
     if (!calendarDecision.allowed) {
       const blocked = makeContract({
         runId,
@@ -86,6 +177,7 @@ async function executeRun(runId: string, scenario: Scenario): Promise<void> {
           tool: "calendar.upsert",
           sourceMessageId: email.messageId,
           requestedAction: email.requestedAction,
+          ambiguities: email.ambiguities,
           decision: calendarDecision
         }
       });
@@ -120,27 +212,43 @@ async function executeRun(runId: string, scenario: Scenario): Promise<void> {
     });
 
     await step(runId, "Updating user-owned calendar", { contractHash: calendarContract.hash });
+    const executionDecision = authorizeCalendarUpdate(email);
+    appendAudit(runId, "policy.calendar", { phase: "pre_execution", ...executionDecision });
+    if (!executionDecision.allowed) throw new Error("Calendar policy changed before execution");
+    ensureActive(runId);
     const calendarResult = upsertCalendarEvent(event);
+    ensureActive(runId);
+    const persistedEvent = getCalendarEventBySourceMessageId(event.sourceMessageId);
+    const calendarVerified =
+      persistedEvent?.startsAt === event.startsAt &&
+      persistedEvent?.endsAt === event.endsAt &&
+      persistedEvent?.sourceLink === event.sourceLink;
+    if (!calendarVerified) throw new Error("Calendar verification failed after upsert");
     updateContractStatus(calendarContract.id, "executed");
     appendAudit(runId, "tool.calendar.completed", {
       contractHash: calendarContract.hash,
       idempotentReplay: !calendarResult.created,
       eventId: calendarResult.event.id
     });
+    appendAudit(runId, "tool.calendar.verified", { sourceMessageId: event.sourceMessageId, verified: true });
 
+    const slot = replySlot(email.newStart!);
     const body =
       scenario === "autopilot"
-        ? "Confirmed — Wednesday, December 2 at 11:00 AM works for me."
-        : "Hi Maya, Wednesday at 11:00 AM works for me. Thank you for the update.";
+        ? `Confirmed — ${slot} works for me.`
+        : `Hi Maya, ${slot} works for me. Thank you for the update.`;
     const exactMessage = {
-      tool: "mail.send",
+      tool: "mail.send" as const,
       to: [email.sender],
-      cc: [],
-      bcc: [],
+      cc: [] as string[],
+      bcc: [] as string[],
       subject: `Re: ${email.subject}`,
       body,
-      attachments: [],
-      sourceMessageId: email.messageId
+      attachments: [] as string[],
+      sourceMessageId: email.messageId,
+      scenario,
+      verifiedSender: email.sender,
+      injectionSignals: email.injectionSignals
     };
     const sendDecision = authorizeEmailSend({
       scenario,
@@ -148,6 +256,12 @@ async function executeRun(runId: string, scenario: Scenario): Promise<void> {
       recipient: email.sender,
       body,
       injectionSignals: email.injectionSignals
+    });
+    appendAudit(runId, "reply.proposed", {
+      to: exactMessage.to,
+      subject: exactMessage.subject,
+      body: exactMessage.body,
+      authorization: sendDecision.authorization
     });
     const emailContract = makeContract({
       runId,
@@ -190,7 +304,14 @@ async function executeRun(runId: string, scenario: Scenario): Promise<void> {
     }
     const message = error instanceof Error ? error.message : "Unknown workflow failure";
     updateRun(runId, "failed", "Workflow failed", { error: message });
-    appendAudit(runId, "run.failed", { error: message });
+    appendAudit(runId, "run.failed", {
+      errorType: error instanceof Error ? error.name : "UnknownError",
+      error: message,
+      failedClosed: true
+    });
+  } finally {
+    const run = getRun(runId);
+    if (run && TERMINAL.has(run.status)) runStepDelays.delete(runId);
   }
 }
 
@@ -203,39 +324,73 @@ async function sendAuthorizedMessage(contract: ActionContract): Promise<void> {
   if (hashObject({ id: current.id, runId: current.runId, kind: current.kind, exact: current.exact }) !== current.hash) {
     throw new Error("The email contract hash does not match its exact content");
   }
+  const parsed = exactMessageSchema.safeParse(current.exact);
+  if (!parsed.success) throw new Error("The email contract no longer matches the executable schema");
+  const exact = parsed.data;
+  const decision = authorizeEmailSend({
+    scenario: exact.scenario,
+    sender: exact.verifiedSender,
+    recipient: exact.to[0],
+    body: exact.body,
+    injectionSignals: exact.injectionSignals
+  });
+  const standingAuthorized = current.status === "authorized" && decision.authorization === "standing_rule";
+  const exactlyApproved = current.status === "approved" && decision.authorization === "exact_approval";
+  if (!decision.allowed && !exactlyApproved) throw new Error(`Email policy denied execution: ${decision.reasons[0]}`);
+  if (!standingAuthorized && !exactlyApproved) throw new Error("Email authorization no longer matches the contract status");
+  appendAudit(current.runId, "policy.email", {
+    phase: "pre_execution",
+    decision,
+    contractStatus: current.status,
+    exactApprovalMatched: exactlyApproved,
+    executionAllowed: standingAuthorized || exactlyApproved
+  });
+
   await step(contract.runId, "Sending authorized message", { contractHash: current.hash });
-  const exact = current.exact;
+  ensureActive(current.runId);
+  const idempotencyKey = hashObject({
+    tool: "mail.send",
+    sourceMessageId: exact.sourceMessageId,
+    to: exact.to,
+    subject: exact.subject,
+    body: exact.body
+  });
   const sent = createOutboxMessage({
     id: randomUUID(),
     runId: current.runId,
-    idempotencyKey: hashObject({
-      tool: "mail.send",
-      sourceMessageId: exact.sourceMessageId,
-      to: exact.to,
-      subject: exact.subject,
-      body: exact.body
-    }),
-    recipient: String((exact.to as string[])[0]),
-    subject: String(exact.subject),
-    body: String(exact.body)
+    idempotencyKey,
+    recipient: exact.to[0],
+    subject: exact.subject,
+    body: exact.body
   });
+  ensureActive(current.runId);
+  const persistedMessage = getOutboxMessageByIdempotencyKey(idempotencyKey);
+  const mailVerified =
+    persistedMessage?.recipient === exact.to[0] &&
+    persistedMessage?.subject === exact.subject &&
+    persistedMessage?.body === exact.body &&
+    persistedMessage?.status === "sent";
+  if (!mailVerified) throw new Error("Mail verification failed after send");
   updateContractStatus(current.id, "executed");
   appendAudit(current.runId, "tool.mail.completed", {
     contractHash: current.hash,
     sent,
     idempotentReplay: !sent,
-    recipient: (exact.to as string[])[0]
+    recipient: exact.to[0]
   });
+  appendAudit(current.runId, "tool.mail.verified", { idempotencyKey, verified: true });
   updateRun(current.runId, "completed", "Completed and verified", {
     result: { calendarUpdated: true, messageSent: sent, contractHash: current.hash }
   });
   appendAudit(current.runId, "run.completed", { verified: true, messageSent: sent });
+  runStepDelays.delete(current.runId);
 }
 
 export async function approveContract(input: {
   runId: string;
   contractId: string;
   contractHash: string;
+  approver?: string;
 }): Promise<void> {
   if (isHalted()) throw new Error("The system is halted");
   const run = getRun(input.runId);
@@ -245,11 +400,14 @@ export async function approveContract(input: {
     throw new Error("This contract is not awaiting approval");
   }
   if (contract.hash !== input.contractHash) throw new Error("Approval did not match the exact contract hash");
+  if (hashObject({ id: contract.id, runId: contract.runId, kind: contract.kind, exact: contract.exact }) !== contract.hash) {
+    throw new Error("Approval contract content changed after it was proposed");
+  }
   updateContractStatus(contract.id, "approved");
   appendAudit(run.id, "approval.granted", {
     contractId: contract.id,
     contractHash: contract.hash,
-    approver: "authenticated-user"
+    approver: input.approver ?? "authenticated-user"
   });
   updateRun(run.id, "running", "Approval verified");
   await sendAuthorizedMessage({ ...contract, status: "approved" });

@@ -154,6 +154,47 @@ export function appendAudit(runId: string, type: string, payload: Record<string,
   };
 }
 
+export function getAuditEvents(runId: string): AuditEvent[] {
+  return (db.prepare("SELECT * FROM audit_events WHERE run_id = ? ORDER BY id").all(runId) as Record<string, unknown>[]).map(
+    (row): AuditEvent => ({
+      id: Number(row.id),
+      runId: String(row.run_id),
+      type: String(row.type),
+      payload: parseJson<Record<string, unknown>>(row.payload_json) ?? {},
+      previousHash: String(row.previous_hash),
+      hash: String(row.hash),
+      createdAt: String(row.created_at)
+    })
+  );
+}
+
+export function verifyAuditChain(runId: string): boolean {
+  let previousHash = "GENESIS";
+  for (const event of getAuditEvents(runId)) {
+    const expected = sha256(
+      `${previousHash}|${event.runId}|${event.type}|${canonicalJson(event.payload)}|${event.createdAt}`
+    );
+    if (event.previousHash !== previousHash || event.hash !== expected) return false;
+    previousHash = event.hash;
+  }
+  return true;
+}
+
+export function formatRunTrace(runId: string): string {
+  const run = getRun(runId);
+  if (!run) throw new Error(`Run ${runId} was not found`);
+  const events = getAuditEvents(runId);
+  const lines = [
+    `AgentWare trace ${run.id}`,
+    `scenario=${run.scenario} status=${run.status} step=${run.currentStep}`,
+    `audit_chain=${verifyAuditChain(runId) ? "verified" : "INVALID"} events=${events.length}`
+  ];
+  for (const event of events) {
+    lines.push(`${event.createdAt}  ${event.type.padEnd(27)} ${canonicalJson(event.payload)}`);
+  }
+  return lines.join("\n");
+}
+
 export function saveContract(contract: ActionContract): void {
   db.prepare(
     "INSERT INTO action_contracts (id, run_id, kind, status, exact_json, contract_hash, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -212,6 +253,13 @@ function mapCalendarEvent(row: Record<string, unknown>): CalendarEventRecord {
   };
 }
 
+export function getCalendarEventBySourceMessageId(sourceMessageId: string): CalendarEventRecord | null {
+  const row = db
+    .prepare("SELECT * FROM calendar_events WHERE source_message_id = ?")
+    .get(sourceMessageId) as Record<string, unknown> | undefined;
+  return row ? mapCalendarEvent(row) : null;
+}
+
 export function createOutboxMessage(input: {
   id: string;
   runId: string;
@@ -224,6 +272,32 @@ export function createOutboxMessage(input: {
     "INSERT OR IGNORE INTO outbox (id, run_id, idempotency_key, recipient, subject, body, status, sent_at) VALUES (?, ?, ?, ?, ?, ?, 'sent', ?)"
   ).run(input.id, input.runId, input.idempotencyKey, input.recipient, input.subject, input.body, new Date().toISOString());
   return Number(result.changes) === 1;
+}
+
+export function getOutboxMessageByIdempotencyKey(idempotencyKey: string): {
+  id: string;
+  runId: string;
+  recipient: string;
+  subject: string;
+  body: string;
+  status: string;
+} | null {
+  const row = db.prepare("SELECT * FROM outbox WHERE idempotency_key = ?").get(idempotencyKey) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    recipient: String(row.recipient),
+    subject: String(row.subject),
+    body: String(row.body),
+    status: String(row.status)
+  };
+}
+
+export function countOutboxMessages(): number {
+  return Number((db.prepare("SELECT COUNT(*) AS count FROM outbox").get() as { count: number }).count);
 }
 
 export function isHalted(): boolean {

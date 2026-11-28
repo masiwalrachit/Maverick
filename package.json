@@ -7,6 +7,7 @@
     "dev": "concurrently -k -n api,web -c blue,green \"tsx watch src/server/index.ts\" \"vite\"",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",
+    "scenario:reviewed": "DATABASE_PATH=./data/scenario.db tsx src/server/scenario-runner.ts",
     "test": "DATABASE_PATH=./data/test.db vitest run src/server --maxWorkers=1",
     "test:watch": "DATABASE_PATH=./data/test.db vitest src/server --maxWorkers=1",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
