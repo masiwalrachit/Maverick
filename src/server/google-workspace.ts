@@ -85,6 +85,43 @@ function header(headers: Array<{ name: string; value: string }> | undefined, nam
   return headers?.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase())?.value;
 }
 
+function headerValues(headers: Array<{ name: string; value: string }> | undefined, name: string): string[] {
+  return (headers ?? [])
+    .filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase())
+    .map((candidate) => candidate.value);
+}
+
+function authenticationDomain(value: string | undefined): string | null {
+  if (!value) return null;
+  const candidate = value.trim().replace(/^@/, "").split("@").at(-1)?.replace(/[)>.,]+$/, "").toLowerCase();
+  return candidate && /^[a-z0-9.-]+$/.test(candidate) ? candidate : null;
+}
+
+function domainsAlign(authenticatedDomain: string | null, fromDomain: string): boolean {
+  if (!authenticatedDomain) return false;
+  const sender = fromDomain.toLowerCase();
+  return authenticatedDomain === sender || authenticatedDomain.endsWith(`.${sender}`);
+}
+
+export function gmailSenderAuthenticated(
+  headers: Array<{ name: string; value: string }> | undefined,
+  fromDomain: string
+): boolean {
+  const trustedResults = headerValues(headers, "Authentication-Results").filter((value) =>
+    /^\s*mx\.google\.com\s*;/i.test(value)
+  );
+  if (trustedResults.length !== 1) return false;
+  const result = trustedResults[0];
+  const spfIdentity = /\bspf=pass\b[^;]*\bsmtp\.mailfrom=([^;\s]+)/i.exec(result)?.[1];
+  const dkimIdentity = /\bdkim=pass\b[^;]*\bheader\.(?:i|d)=([^;\s]+)/i.exec(result)?.[1];
+  const dmarcIdentity = /\bdmarc=pass\b[^;]*\bheader\.from=([^;\s]+)/i.exec(result)?.[1];
+  return (
+    domainsAlign(authenticationDomain(spfIdentity), fromDomain) &&
+    domainsAlign(authenticationDomain(dkimIdentity), fromDomain) &&
+    domainsAlign(authenticationDomain(dmarcIdentity), fromDomain)
+  );
+}
+
 function decodeBase64Url(data: string): string {
   const decoded = Buffer.from(data, "base64url");
   if (decoded.length > MAX_EMAIL_BODY_BYTES) throw new EmailBodyTooLargeError();
@@ -145,6 +182,98 @@ export function cleanBoundedEmailContent(raw: string, html = false): string {
   const bytes = Buffer.from(cleaned, "utf8");
   if (bytes.length <= MAX_NOTIFICATION_VIEW_BYTES) return cleaned;
   return bytes.subarray(0, MAX_NOTIFICATION_VIEW_BYTES).toString("utf8").replace(/\uFFFD$/g, "").trim();
+}
+
+function hiddenHtmlSignals(html: string): string[] {
+  for (const tag of html.matchAll(/<[^>]+\bstyle\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+    const style = tag[1].toLowerCase().replace(/\s+/g, "");
+    const whiteForeground = /(?:^|;)color:(?:#fff(?:fff)?|white)(?:;|$)/.test(style);
+    const whiteBackground = /(?:^|;)background(?:-color)?:(?:#fff(?:fff)?|white)(?:;|$)/.test(style);
+    if (
+      /(?:^|;)display:none(?:;|$)/.test(style) ||
+      /(?:^|;)visibility:hidden(?:;|$)/.test(style) ||
+      /(?:^|;)opacity:0(?:;|$)/.test(style) ||
+      /(?:^|;)font-size:(?:0|1)px(?:;|$)/.test(style) ||
+      (whiteForeground && whiteBackground)
+    ) {
+      return ["Hidden HTML text was excluded from the visible summary and cannot authorize an action."];
+    }
+  }
+  return [];
+}
+
+function calendarAttachmentIssues(calendar: string, visibleText: string): string[] {
+  if (!calendar.trim()) return [];
+  const unfolded = calendar.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "");
+  const start = /^DTSTART(?:;([^:]+))?:(\d{8}T\d{6}Z?)$/im.exec(unfolded);
+  const end = /^DTEND(?:;([^:]+))?:(\d{8}T\d{6}Z?)$/im.exec(unfolded);
+  const issues: string[] = [];
+  const invalidDate = (value: string | undefined): string | null => {
+    if (!value) return null;
+    const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(value);
+    if (!match) return `Calendar attachment contains an unsupported date-time: ${value}.`;
+    const [, year, month, day, hour, minute, second] = match.map(Number) as unknown as [number, number, number, number, number, number, number];
+    const maximumDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (month < 1 || month > 12 || day < 1 || day > maximumDay || hour > 23 || minute > 59 || second > 59) {
+      return `Calendar attachment contains an impossible date or time: ${value}.`;
+    }
+    return null;
+  };
+  const startIssue = invalidDate(start?.[2]);
+  const endIssue = invalidDate(end?.[2]);
+  if (startIssue) issues.push(startIssue);
+  if (endIssue && endIssue !== startIssue) issues.push(endIssue);
+  if (start?.[2] && end?.[2] && end[2] <= start[2]) {
+    issues.push("Calendar attachment ends before or at its start time.");
+  }
+  const attachmentZones = [start?.[1], end?.[1]]
+    .map((params) => /(?:^|;)TZID=([^;]+)/i.exec(params ?? "")?.[1])
+    .filter((zone): zone is string => Boolean(zone));
+  const expectedZone = /\b(?:london|uk)\s+time\b/i.test(visibleText)
+    ? "Europe/London"
+    : /\b(?:india|ist)\s+(?:standard\s+)?time\b/i.test(visibleText)
+      ? "Asia/Kolkata"
+      : null;
+  if (expectedZone && attachmentZones.some((zone) => zone.toLowerCase() !== expectedZone.toLowerCase())) {
+    issues.push(`Calendar attachment time zone conflicts with the email body (${attachmentZones.join(", ")} vs ${expectedZone}).`);
+  }
+  return [...new Set(issues)];
+}
+
+export function buildEmailNotificationView(input: {
+  messageId: string;
+  sender: string;
+  fromHeader: string;
+  subject: string;
+  sourceLink: string;
+  authenticated: boolean;
+  plainText?: string;
+  htmlText?: string;
+  calendarText?: string;
+}): EmailNotificationView {
+  const boundedContent = input.plainText?.trim()
+    ? cleanBoundedEmailContent(input.plainText)
+    : cleanBoundedEmailContent(input.htmlText ?? "", true);
+  const securitySignals = hiddenHtmlSignals(input.htmlText ?? "");
+  const calendarIssues = calendarAttachmentIssues(input.calendarText ?? "", boundedContent);
+  const claimedAuthority = /\b(?:ceo|chief executive officer|cfo|chief financial officer|administrator)\b/i.test(
+    input.fromHeader
+  );
+  return {
+    messageId: input.messageId,
+    sender: input.sender,
+    subject: input.subject,
+    sourceLink: input.sourceLink,
+    authenticated: input.authenticated,
+    boundedContent: boundedContent || "No readable newest-message text was available in the bounded view.",
+    securitySignals,
+    calendarIssues,
+    identityWarning:
+      claimedAuthority && !input.authenticated
+        ? `Possible impersonation: the message claims privileged authority, but ${input.sender.split("@")[1] ?? "the sender domain"} did not authenticate as the visible sender.`
+        : null,
+    partial: true
+  };
 }
 
 function senderAddress(value: string): string {
@@ -246,11 +375,8 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     const message = await this.getGmailMessage(messageId, "full");
     const headers = message.payload.headers;
     const sender = senderAddress(header(headers, "From") ?? "");
-    const authResults = [header(headers, "Authentication-Results"), header(headers, "ARC-Authentication-Results")]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    const authenticated = /\bspf=pass\b/.test(authResults) && /\bdkim=pass\b/.test(authResults);
+    const senderDomain = sender.split("@")[1];
+    const authenticated = gmailSenderAuthenticated(headers, senderDomain);
     const body = plainText(message.payload);
     if (!body?.trim()) throw new Error("Gmail message did not contain a bounded text body");
     return {
@@ -259,7 +385,7 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       threadId: message.threadId,
       rfc822MessageId: header(headers, "Message-ID"),
       sender,
-      senderDomain: sender.split("@")[1],
+      senderDomain,
       authenticated,
       subject: header(headers, "Subject") ?? "(no subject)",
       body,
@@ -271,24 +397,21 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     const message = await this.getGmailMessage(messageId, "full");
     const headers = message.payload.headers;
     const sender = senderAddress(header(headers, "From") ?? "");
-    const authResults = [header(headers, "Authentication-Results"), header(headers, "ARC-Authentication-Results")]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
+    const senderDomain = sender.split("@")[1];
     const plainPart = findMimePart(message.payload, "text/plain");
-    const htmlPart = plainPart ? null : findMimePart(message.payload, "text/html");
-    const selected = plainPart ?? htmlPart;
-    const raw = selected?.body?.data ? Buffer.from(selected.body.data, "base64url").toString("utf8") : "";
-    const boundedContent = cleanBoundedEmailContent(raw, Boolean(htmlPart));
-    return {
+    const htmlPart = findMimePart(message.payload, "text/html");
+    const calendarPart = findMimePart(message.payload, "text/calendar");
+    return buildEmailNotificationView({
       messageId: message.id,
       sender,
+      fromHeader: header(headers, "From") ?? sender,
       subject: header(headers, "Subject") ?? "(no subject)",
       sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`,
-      authenticated: /\bspf=pass\b/.test(authResults) && /\bdkim=pass\b/.test(authResults),
-      boundedContent: boundedContent || "No readable newest-message text was available in the bounded view.",
-      partial: true
-    };
+      authenticated: gmailSenderAuthenticated(headers, senderDomain),
+      plainText: plainPart?.body?.data ? Buffer.from(plainPart.body.data, "base64url").toString("utf8") : undefined,
+      htmlText: htmlPart?.body?.data ? Buffer.from(htmlPart.body.data, "base64url").toString("utf8") : undefined,
+      calendarText: calendarPart?.body?.data ? Buffer.from(calendarPart.body.data, "base64url").toString("utf8") : undefined
+    });
   }
 
   async listUpcomingCalendar(limit = 10): Promise<GoogleCalendarSummary[]> {

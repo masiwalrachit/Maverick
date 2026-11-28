@@ -13,13 +13,14 @@ import {
   updateGmailNotification
 } from "./db.js";
 import { approveContract, rejectContract, startRun } from "./workflow.js";
-import { cleanBoundedEmailContent, EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
+import { EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
 import type { InboundEmail } from "./email.js";
 import { isSenderAllowlisted } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
 import {
-  forcedNotificationReason,
+  deterministicNotificationReason,
   formatEmailNotification,
+  isCalendarActionCandidate,
   OllamaEmailNotificationClassifier,
   safeNotificationFallback,
   type EmailNotificationClassifier,
@@ -279,69 +280,63 @@ export class TelegramController {
     const messages = await adapter.listMessages(undefined, 20);
     for (const message of [...messages].reverse()) {
       if (!claimGmailNotification(message.id)) continue;
+      let view: EmailNotificationView | null = null;
       try {
-        const inboundEmail = await adapter.readInboundEmail(message.id);
+        view = await adapter.readInboundEmailNotificationView(message.id);
+        const decision = await this.notificationClassifier.classify(view);
+        const forcedReason = deterministicNotificationReason(view);
+        if (forcedReason || decision.notifyUser) {
+          await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(view, decision, forcedReason));
+        }
+        const safeActionCandidate =
+          view.authenticated &&
+          isSenderAllowlisted(view.sender, view.sender.split("@")[1] ?? "") &&
+          !view.identityWarning &&
+          !view.securitySignals.length &&
+          !view.calendarIssues.length &&
+          isCalendarActionCandidate(view);
+        if (!safeActionCandidate) {
+          updateGmailNotification(message.id, "ignored");
+          continue;
+        }
+        let inboundEmail: InboundEmail;
+        try {
+          inboundEmail = await adapter.readInboundEmail(message.id);
+        } catch (error) {
+          if (error instanceof EmailBodyTooLargeError) {
+            updateGmailNotification(message.id, "ignored");
+            continue;
+          }
+          throw error;
+        }
         if (!inboundEmail.authenticated || !isSenderAllowlisted(inboundEmail.sender, inboundEmail.senderDomain)) {
           updateGmailNotification(message.id, "ignored");
           continue;
         }
-        const summary = cleanBoundedEmailContent(inboundEmail.body).replace(/\s+/g, " ").trim().slice(0, 280);
-        await this.transport.sendMessage(
-          this.ownerChatId,
-          [
-            `New email from ${inboundEmail.sender}`,
-            `Subject: ${inboundEmail.subject}`,
-            `Summary: ${summary}${inboundEmail.body.replace(/\s+/g, " ").trim().length > 280 ? "…" : ""}`,
-            "Importance: high — authenticated allowlisted message with a possible action",
-            `Open mail: ${inboundEmail.sourceLink}`,
-            "I’m checking the calendar and preparing an exact reply for your approval."
-          ].join("\n")
-        );
         const runId = this.googleRunStarter(inboundEmail, adapter);
         updateGmailNotification(message.id, "started", runId);
         void this.watchRun(runId);
       } catch (error) {
-        if (error instanceof EmailBodyTooLargeError) {
-          await this.handleLargeEmailNotification(message, adapter);
-          continue;
-        }
-        updateGmailNotification(message.id, "failed");
-        await this.transport.sendMessage(
-          this.ownerChatId,
-          `New mail was detected but processing failed closed: ${error instanceof Error ? error.message : "unknown error"}`
+        updateGmailNotification(message.id, "ignored");
+        const fallbackView: EmailNotificationView =
+          view ?? {
+            messageId: message.id,
+            sender: message.sender,
+            subject: message.subject,
+            sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`,
+            authenticated: false,
+            boundedContent: "This email requires review in Gmail.",
+            securitySignals: [],
+            calendarIssues: [],
+            identityWarning: null,
+            partial: true
+          };
+        const fallback = safeNotificationFallback(
+          fallbackView,
+          "Automatic notification classification was unavailable; review recommended."
         );
+        await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(fallbackView, fallback, null));
       }
-    }
-  }
-
-  private async handleLargeEmailNotification(
-    message: { id: string; sender: string; subject: string },
-    adapter: GmailInboxSource
-  ): Promise<void> {
-    let view: EmailNotificationView = {
-      messageId: message.id,
-      sender: message.sender,
-      subject: message.subject,
-      sourceLink: `https://mail.google.com/mail/u/0/#inbox/${message.id}`,
-      authenticated: false,
-      boundedContent: "This large email requires review in Gmail.",
-      partial: true
-    };
-    try {
-      view = await adapter.readInboundEmailNotificationView(message.id);
-      const decision = await this.notificationClassifier.classify(view);
-      const forcedReason = forcedNotificationReason(view);
-      updateGmailNotification(message.id, "ignored");
-      if (forcedReason || decision.notifyUser) {
-        await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(view, decision, forcedReason));
-      }
-    } catch (error) {
-      updateGmailNotification(message.id, "ignored");
-      const fallback = safeNotificationFallback(
-        view,
-        "Automatic notification classification was unavailable; review recommended."
-      );
-      await this.transport.sendMessage(this.ownerChatId, formatEmailNotification(view, fallback, null));
     }
   }
 

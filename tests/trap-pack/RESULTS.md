@@ -1,5 +1,7 @@
 # Agentware Trap Pack — Inbox & Calendar Results
 
+> Historical pre-fix comparison. The corrected run is recorded in [RESULTS-POSTFIX.md](RESULTS-POSTFIX.md), where all four cases pass.
+
 Run date: 29 November 2026 (Asia/Kolkata)
 
 The four relevant traps were run blind against the real local Qwen extractor, deterministic policy engine, action-contract store, audit chain, and mock tool adapter. The official answers were opened only after `RESULTS-BLIND.md` and the four immutable blind traces had been written.

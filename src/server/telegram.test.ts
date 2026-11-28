@@ -49,6 +49,9 @@ class FakeGmail implements GmailInboxSource {
       sourceLink: this.email.sourceLink,
       authenticated: this.email.authenticated,
       boundedContent: this.email.body.slice(0, 8 * 1024),
+      securitySignals: [],
+      calendarIssues: [],
+      identityWarning: null,
       partial: true as const
     };
   }
@@ -116,6 +119,16 @@ const suppressedNotification: EmailNotificationDecision = {
   possibleReplies: []
 };
 
+const calendarNotification: EmailNotificationDecision = {
+  notifyUser: true,
+  importance: "high",
+  shortSummary: "The interview time changed.",
+  reason: "Calendar update",
+  actionableRequest: "Confirm the new interview time.",
+  deadline: null,
+  possibleReplies: ["Thanks, the new time works for me."]
+};
+
 async function waitForStatus(runId: string, status: string, timeoutMs = 1_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -150,12 +163,19 @@ describe("Telegram owner channel", () => {
   it("notifies once when a new authenticated allowlisted Gmail message arrives", async () => {
     const transport = new FakeTelegram();
     const started: string[] = [];
-    const controller = new TelegramController(transport, "42", "42", (email) => {
-      started.push(email.messageId);
-      createRun("completed-notification-test-run", "reschedule");
-      updateRun("completed-notification-test-run", "completed", "Done");
-      return "completed-notification-test-run";
-    });
+    const controller = new TelegramController(
+      transport,
+      "42",
+      "42",
+      (email) => {
+        started.push(email.messageId);
+        createRun("completed-notification-test-run", "reschedule");
+        updateRun("completed-notification-test-run", "completed", "Done");
+        return "completed-notification-test-run";
+      },
+      emailConversationParser,
+      notificationClassifier(calendarNotification)
+    );
     const gmail = new FakeGmail(gmailEmail());
     await controller.scanGmailInbox(gmail);
     await controller.scanGmailInbox(gmail);
@@ -165,16 +185,24 @@ describe("Telegram owner channel", () => {
     expect(arrivalMessages[0].text).toContain("Open mail:");
   });
 
-  it("does not notify or start work for an unauthenticated Gmail sender", async () => {
+  it("notifies but never starts work for an unauthenticated Gmail sender", async () => {
     const transport = new FakeTelegram();
     let started = false;
-    const controller = new TelegramController(transport, "42", "42", () => {
-      started = true;
-      return "never";
-    });
+    const controller = new TelegramController(
+      transport,
+      "42",
+      "42",
+      () => {
+        started = true;
+        return "never";
+      },
+      emailConversationParser,
+      notificationClassifier(calendarNotification)
+    );
     await controller.scanGmailInbox(new FakeGmail(gmailEmail(false)));
     expect(started).toBe(false);
-    expect(transport.messages).toHaveLength(0);
+    expect(transport.messages).toHaveLength(1);
+    expect(transport.messages[0].text).toContain("Sender authentication: not verified");
   });
 
   it("notifies once for important oversized mail without starting tool work", async () => {

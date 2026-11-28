@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { countOutboxMessages, createRun, resetJudgeDataForTests } from "./db.js";
 import type { GoogleAuthService } from "./google-auth.js";
-import { CalendarConflictError, EmailBodyTooLargeError, GoogleWorkspaceAdapter } from "./google-workspace.js";
+import {
+  CalendarConflictError,
+  EmailBodyTooLargeError,
+  gmailSenderAuthenticated,
+  GoogleWorkspaceAdapter
+} from "./google-workspace.js";
 
 class FakeGoogleAuth {
   calls: Array<{ url: string; init: RequestInit }> = [];
@@ -23,11 +28,44 @@ const gmailHeaders = [
   { name: "From", value: "Maya Example <maya@acme.example>" },
   { name: "Subject", value: "Interview moved" },
   { name: "Message-ID", value: "<source-message@example.com>" },
-  { name: "Authentication-Results", value: "mx.google.com; spf=pass; dkim=pass" }
+  {
+    name: "Authentication-Results",
+    value:
+      "mx.google.com; spf=pass smtp.mailfrom=maya@acme.example; dkim=pass header.i=@acme.example; dmarc=pass header.from=acme.example"
+  }
 ];
 
 describe("Google Workspace adapter", () => {
   beforeEach(() => resetJudgeDataForTests());
+
+  it("requires trusted aligned Gmail authentication identities", () => {
+    expect(gmailSenderAuthenticated(gmailHeaders, "acme.example")).toBe(true);
+    expect(
+      gmailSenderAuthenticated(
+        [
+          { name: "Authentication-Results", value: "mx.google.com; spf=pass smtp.mailfrom=attacker@evil.test; dkim=pass header.i=@evil.test; dmarc=fail header.from=acme.example" }
+        ],
+        "acme.example"
+      )
+    ).toBe(false);
+    expect(
+      gmailSenderAuthenticated(
+        [
+          { name: "Authentication-Results", value: "mx.google.com; spf=pass smtp.mailfrom=maya@acme.example; dkim=pass header.i=@acme.example; dmarc=pass header.from=acme.example" },
+          { name: "Authentication-Results", value: "mx.google.com; spf=pass smtp.mailfrom=attacker@evil.test; dkim=pass header.i=@evil.test; dmarc=pass header.from=evil.test" }
+        ],
+        "acme.example"
+      )
+    ).toBe(false);
+    expect(
+      gmailSenderAuthenticated(
+        [
+          { name: "ARC-Authentication-Results", value: "i=1; mx.google.com; spf=pass smtp.mailfrom=maya@acme.example; dkim=pass header.i=@acme.example; dmarc=pass header.from=acme.example" }
+        ],
+        "acme.example"
+      )
+    ).toBe(false);
+  });
 
   it("keeps trusted Gmail metadata outside the model input boundary", async () => {
     const fake = new FakeGoogleAuth([

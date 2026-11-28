@@ -7,6 +7,9 @@ export interface EmailNotificationView {
   sourceLink: string;
   authenticated: boolean;
   boundedContent: string;
+  securitySignals: string[];
+  calendarIssues: string[];
+  identityWarning: string | null;
   partial: true;
 }
 
@@ -86,7 +89,10 @@ export class OllamaEmailNotificationClassifier implements EmailNotificationClass
                 subject: view.subject,
                 authenticated: view.authenticated,
                 partial: true,
-                boundedContent: view.boundedContent
+                boundedContent: view.boundedContent,
+                securitySignals: view.securitySignals,
+                calendarIssues: view.calendarIssues,
+                identityWarning: view.identityWarning
               })
             }
           ]
@@ -119,6 +125,19 @@ export function forcedNotificationReason(view: Pick<EmailNotificationView, "subj
   return rules.find(([pattern]) => pattern.test(text))?.[1] ?? null;
 }
 
+export function deterministicNotificationReason(view: EmailNotificationView): string | null {
+  if (view.identityWarning) return "Sender identity warning";
+  if (view.calendarIssues.length) return "Invalid or conflicting calendar data";
+  if (view.securitySignals.length) return "Hidden or unsafe email content detected";
+  return forcedNotificationReason(view);
+}
+
+export function isCalendarActionCandidate(view: EmailNotificationView): boolean {
+  return /\b(reschedul|calendar|meeting|appointment|interview|moved to|new time|invite)\b/i.test(
+    `${view.subject}\n${view.boundedContent}`
+  );
+}
+
 export function formatEmailNotification(
   view: EmailNotificationView,
   decision: EmailNotificationDecision,
@@ -133,8 +152,14 @@ export function formatEmailNotification(
   ];
   if (decision.actionableRequest) lines.push(`Request: ${decision.actionableRequest}`);
   if (decision.deadline) lines.push(`Deadline: ${decision.deadline}`);
-  if (view.authenticated && decision.possibleReplies.length) {
-    lines.push("Possible replies:", ...decision.possibleReplies.map((reply, index) => `${index + 1}. ${reply}`));
+  if (view.identityWarning) lines.push(`Safety: ${view.identityWarning}`);
+  for (const signal of view.securitySignals) lines.push(`Safety: ${signal}`);
+  for (const issue of view.calendarIssues) lines.push(`Calendar issue: ${issue}`);
+  if (view.calendarIssues.length) {
+    lines.push("Next step: ask the sender to confirm the correct date, time range, and time zone before accepting.");
+  }
+  if (!view.identityWarning && !view.calendarIssues.length && decision.possibleReplies.length) {
+    lines.push("Draft ideas — review before sending:", ...decision.possibleReplies.map((reply, index) => `${index + 1}. ${reply}`));
   }
   lines.push("Partial view only — review the full email before taking action.", `Open mail: ${view.sourceLink}`);
   return lines.join("\n");
