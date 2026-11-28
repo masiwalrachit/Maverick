@@ -77,6 +77,7 @@ const emailConversationParser: ConversationParser = {
       eventTitle: null,
       start: null,
       end: null,
+      targetDateExplicit: false,
       ambiguities: []
     };
   }

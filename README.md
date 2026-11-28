@@ -70,6 +70,7 @@ The authenticated owner can also use natural language:
 
 - `Draft an email to maya@example.com explaining I will be ten minutes late.` Qwen drafts only from the supplied situation; Telegram shows the exact recipient, subject, and body with **Approve**, **Edit**, and **Reject** controls. Nothing is sent before exact approval.
 - `Add a study session tomorrow at 6 PM for 90 minutes.` The parser produces bounded timestamps, policy rejects ambiguity, and the app creates and reads back an attendee-free event.
+- `Move my Interview on December 2, 2026 to 2 PM.` AgentWare performs a read-only title search, proceeds only with exactly one match, preserves the existing duration unless a new duration is explicit, and shows the exact before/after change for approval. The approval is bound to the event ID, timestamps, and Google ETag; concurrent changes invalidate it.
 - `What is on my calendar?` performs a read-only lookup of up to ten upcoming timed events.
 
 Only these three conversational intents are supported. Deletion, forwarding, permission changes, attachments, CC/BCC, invitations, guessed contacts, and ambiguous calendar times fail closed.

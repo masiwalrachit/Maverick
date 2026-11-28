@@ -37,6 +37,7 @@ const gmailMessageSchema = z.object({
 
 const calendarEventSchema = z.object({
   id: z.string(),
+  etag: z.string().optional(),
   summary: z.string().optional(),
   status: z.string().optional(),
   start: z.object({ dateTime: z.string().optional() }).optional(),
@@ -129,6 +130,7 @@ export interface GoogleMessageSummary {
 
 export interface GoogleCalendarSummary {
   id: string;
+  etag: string;
   title: string;
   startsAt: string;
   endsAt: string;
@@ -210,13 +212,75 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
       `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${params}`
     );
     return (calendarListSchema.parse(await parseGoogleJson(response)).items ?? [])
-      .filter((event) => event.status !== "cancelled" && event.start?.dateTime && event.end?.dateTime)
+      .filter((event) => event.status !== "cancelled" && event.etag && event.start?.dateTime && event.end?.dateTime)
       .map((event) => ({
         id: event.id,
+        etag: event.etag!,
         title: event.summary ?? "(untitled event)",
         startsAt: event.start!.dateTime!,
         endsAt: event.end!.dateTime!
       }));
+  }
+
+  async findUpcomingCalendarEvents(titleQuery: string, limit = 20): Promise<GoogleCalendarSummary[]> {
+    const normalizedQuery = titleQuery.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+    if (normalizedQuery.length < 2) throw new Error("Calendar search text is too short");
+    const events = await this.listUpcomingCalendar(limit);
+    const exact = events.filter((event) => event.title.toLocaleLowerCase().replace(/\s+/g, " ") === normalizedQuery);
+    if (exact.length) return exact;
+    return events.filter((event) => event.title.toLocaleLowerCase().replace(/\s+/g, " ").includes(normalizedQuery));
+  }
+
+  async getCalendarEvent(eventId: string): Promise<GoogleCalendarSummary> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const response = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(eventId)}`
+    );
+    const event = calendarEventSchema.parse(await parseGoogleJson(response));
+    if (event.status === "cancelled" || !event.etag || !event.start?.dateTime || !event.end?.dateTime) {
+      throw new Error("Calendar event is cancelled or not a timed event");
+    }
+    return {
+      id: event.id,
+      etag: event.etag,
+      title: event.summary ?? "(untitled event)",
+      startsAt: event.start.dateTime,
+      endsAt: event.end.dateTime
+    };
+  }
+
+  async rescheduleCalendarEvent(input: {
+    eventId: string;
+    expectedEtag: string;
+    startsAt: string;
+    endsAt: string;
+  }): Promise<GoogleCalendarSummary> {
+    const calendarId = encodeURIComponent(process.env.GOOGLE_CALENDAR_ID ?? "primary");
+    const response = await this.auth.fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(input.eventId)}?sendUpdates=none`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "if-match": input.expectedEtag },
+        body: JSON.stringify({
+          start: { dateTime: input.startsAt },
+          end: { dateTime: input.endsAt }
+        })
+      }
+    );
+    const event = calendarEventSchema.parse(await parseGoogleJson(response));
+    if (!event.etag || !event.start?.dateTime || !event.end?.dateTime) throw new Error("Updated Calendar event was incomplete");
+    return {
+      id: event.id,
+      etag: event.etag,
+      title: event.summary ?? "(untitled event)",
+      startsAt: event.start.dateTime,
+      endsAt: event.end.dateTime
+    };
+  }
+
+  async verifyCalendarReschedule(eventId: string, startsAt: string, endsAt: string): Promise<boolean> {
+    const event = await this.getCalendarEvent(eventId);
+    return sameInstant(event.startsAt, startsAt) && sameInstant(event.endsAt, endsAt);
   }
 
   async upsertCalendar(event: CalendarEventRecord): Promise<{ created: boolean; eventId: string }> {

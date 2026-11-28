@@ -18,7 +18,9 @@ import { isSenderAllowlisted } from "./policy.js";
 import type { ToolAdapter } from "./tool-adapters.js";
 import {
   OllamaConversationParser,
+  approveOwnerCalendarReschedule,
   startOwnerCalendarCreate,
+  startOwnerCalendarReschedule,
   startOwnerEmailDraft,
   type ConversationParser
 } from "./conversation.js";
@@ -225,6 +227,12 @@ export class TelegramController {
         }
         return;
       }
+      if (intent.intent === "reschedule_calendar_event") {
+        const adapter = new GoogleWorkspaceAdapter();
+        const runId = await startOwnerCalendarReschedule(intent, sourceMessageId, adapter);
+        void this.watchRun(runId);
+        return;
+      }
       if (intent.intent === "list_calendar") {
         const events = await new GoogleWorkspaceAdapter().listUpcomingCalendar(10);
         await this.transport.sendMessage(
@@ -375,6 +383,31 @@ export class TelegramController {
       return;
     }
 
+    const calendarApproval = /^calapprove:([0-9a-f-]{36}):([a-f0-9]{12})$/.exec(data);
+    if (calendarApproval) {
+      const [, contractId, hashPrefix] = calendarApproval;
+      const contract = dashboardState().contracts.find((candidate) => candidate.id === contractId);
+      if (!contract || contract.kind !== "calendar_update" || contract.status !== "pending_approval" || !contract.hash.startsWith(hashPrefix)) {
+        await this.transport.answerCallbackQuery(callback.id, "Approval no longer matches the pending Calendar change");
+        return;
+      }
+      try {
+        await approveOwnerCalendarReschedule(
+          { runId: contract.runId, contractId: contract.id, contractHash: contract.hash },
+          new GoogleWorkspaceAdapter()
+        );
+        await this.transport.answerCallbackQuery(callback.id, "Calendar change approved");
+        await this.transport.sendMessage(this.ownerChatId, "Calendar change completed and verified.");
+      } catch (error) {
+        await this.transport.answerCallbackQuery(callback.id, "Calendar change failed closed");
+        await this.transport.sendMessage(
+          this.ownerChatId,
+          `Calendar change failed closed: ${error instanceof Error ? error.message : "unknown error"}`
+        );
+      }
+      return;
+    }
+
     const approval = /^approve:([0-9a-f-]{36}):([a-f0-9]{12})$/.exec(data);
     if (!approval) {
       await this.transport.answerCallbackQuery(callback.id, "Unknown or expired action");
@@ -406,6 +439,37 @@ export class TelegramController {
           (candidate) => candidate.runId === runId && candidate.status === "pending_approval"
         );
         if (!contract) throw new Error("Run is waiting for approval without a pending contract");
+        const calendarExact = contract.exact as {
+          tool?: string;
+          title?: string;
+          before?: { startsAt?: string; endsAt?: string };
+          after?: { startsAt?: string; endsAt?: string };
+        };
+        if (contract.kind === "calendar_update" && calendarExact.tool === "calendar.reschedule") {
+          await this.transport.sendMessage(
+            this.ownerChatId,
+            [
+              "Approval required for this exact Calendar change:",
+              `Event: ${calendarExact.title ?? ""}`,
+              `Before: ${calendarExact.before?.startsAt ?? ""} → ${calendarExact.before?.endsAt ?? ""}`,
+              `After: ${calendarExact.after?.startsAt ?? ""} → ${calendarExact.after?.endsAt ?? ""}`,
+              "",
+              `Contract: ${contract.hash}`
+            ].join("\n"),
+            {
+              inline_keyboard: [
+                [{ text: "Approve exact change", callback_data: `calapprove:${contract.id}:${contract.hash.slice(0, 12)}` }],
+                [
+                  { text: "Edit request", callback_data: `edit:${contract.id}:${contract.hash.slice(0, 12)}` },
+                  { text: "Reject", callback_data: `reject:${contract.id}:${contract.hash.slice(0, 12)}` }
+                ],
+                [{ text: "Stop everything", callback_data: "stop:all" }]
+              ]
+            }
+          );
+          markTelegramContractNotified(contract.id, this.ownerChatId);
+          return;
+        }
         const exact = contract.exact as { to?: string[]; subject?: string; body?: string };
         const message = [
           "Approval required for this exact email:",
@@ -447,7 +511,7 @@ export class TelegramController {
         "/google-list — list recent matching Gmail messages",
         "/google MESSAGE_ID — run the real Gmail and Calendar workflow",
         "/status — inspect execution state",
-        "Or ask naturally: draft an email to an exact address, create a calendar event, or show upcoming events.",
+        "Or ask naturally: draft an email, create or reschedule a calendar event, or show upcoming events.",
         "stop or /stop — persistently halt all actions",
         "/resume — request a separate resume confirmation"
       ].join("\n")

@@ -150,4 +150,38 @@ describe("Google Workspace adapter", () => {
     expect(await adapter.verifyMail(action, replay.messageId)).toBe(true);
     expect(countOutboxMessages()).toBe(1);
   });
+
+  it("searches timed Calendar events and reschedules with an ETag precondition", async () => {
+    const before = {
+      id: "event-1",
+      etag: '"etag-1"',
+      status: "confirmed",
+      summary: "Interview",
+      start: { dateTime: "2026-12-02T05:30:00Z" },
+      end: { dateTime: "2026-12-02T06:15:00Z" }
+    };
+    const after = {
+      ...before,
+      etag: '"etag-2"',
+      start: { dateTime: "2026-12-02T08:30:00Z" },
+      end: { dateTime: "2026-12-02T09:15:00Z" }
+    };
+    const fake = new FakeGoogleAuth([{ items: [before] }, after, after]);
+    const adapter = new GoogleWorkspaceAdapter(asAuth(fake));
+    const matches = await adapter.findUpcomingCalendarEvents("interview");
+    expect(matches).toHaveLength(1);
+    await adapter.rescheduleCalendarEvent({
+      eventId: "event-1",
+      expectedEtag: '"etag-1"',
+      startsAt: "2026-12-02T14:00:00+05:30",
+      endsAt: "2026-12-02T14:45:00+05:30"
+    });
+    expect(fake.calls[1].init).toMatchObject({ method: "PATCH" });
+    expect(new Headers(fake.calls[1].init.headers).get("if-match")).toBe('"etag-1"');
+    expect(await adapter.verifyCalendarReschedule(
+      "event-1",
+      "2026-12-02T14:00:00+05:30",
+      "2026-12-02T14:45:00+05:30"
+    )).toBe(true);
+  });
 });
