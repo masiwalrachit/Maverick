@@ -8,6 +8,7 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node --env-file-if-exists=.env dist-server/server/index.js",
     "scenario:reviewed": "DATABASE_PATH=./data/scenario.db tsx src/server/scenario-runner.ts",
+    "judge": "NODE_ENV=test DATABASE_PATH=./data/judge.db SCENARIO_MODEL_TIMEOUT_MS=120000 tsx src/server/submission-traces.ts",
     "telegram": "tsx --env-file=.env src/server/telegram-runner.ts",
     "telegram:start": "node --env-file=.env dist-server/server/telegram-runner.js",
     "google:list": "tsx --env-file=.env src/server/google-list.ts",

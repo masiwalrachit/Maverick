@@ -1,0 +1,6 @@
+track = "Inbox & Calendar"
+pitch = "A trust-first email agent that handles scheduling end to end, proves every decision, and stops before unsafe action."
+entrypoint = "npm run judge"
+model = "Ollama qwen3:8b"
+license = "MIT"
+

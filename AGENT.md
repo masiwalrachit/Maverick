@@ -4,7 +4,7 @@ The product is a trust-first inbox operator for working professionals and studen
 
 The language model proposes structured facts and drafts. It cannot grant permissions, approve actions, or invoke connectors directly. The server-side policy engine is the only authorization authority.
 
-## Initial Components
+## Components
 
 - React command center for runs, approvals, monitoring, and kill control
 - Telegram owner channel for notifications, exact approvals, persistent stop, and confirmed resume
@@ -21,4 +21,26 @@ Google OAuth uses authorization code flow, PKCE, one-time state, offline access,
 
 ## Models and Cost
 
-The model adapter uses Ollama structured output with a configurable model name. Trusted sender identity and authentication stay outside the model prompt. Judge mode remains runnable without personal credentials. Model duration and boundary decisions are stored in the audit trace; token accounting will be added when provider adapters are enabled.
+The submitted model is local Ollama `qwen3:8b`, used with temperature `0`, fixed seeds and closed JSON schemas. It performs email extraction, bounded notification classification and owner-command parsing. Trusted sender identity, Gmail authentication headers, policy, approvals and credentials stay outside every model prompt.
+
+Judge mode requires no paid API key and has **$0 API cost per run**. It was developed on an Apple Silicon M4 machine with 16 GB RAM. Model duration and boundary decisions are recorded in the audit trail; Ollama does not create a monetary usage charge.
+
+## Tool Permissions
+
+| Tool | Read authority | Write authority | Enforcement |
+| --- | --- | --- | --- |
+| Gmail | Bounded message metadata and one selected thread | One exact approved reply, or the fixed standing-rule template | Recipient/content-bound contract, sender alignment, idempotency and read-back |
+| Calendar | Upcoming timed events and exact conflict range | User-owned event create/reschedule only | Deterministic policy, ambiguity checks, conflict check, ETag/source marker and read-back |
+| Telegram | Configured owner chat updates | Owner notifications and approval controls | Both chat ID and sender user ID must match |
+| Local model | Bounded untrusted text only | None | Strict schema; model output is never authorization |
+
+## Judge Evidence
+
+- `npm run judge` generates a real local-model unattended trace and an in-flight kill-switch trace.
+- `tests/trap-pack/RESULTS-POSTFIX.md` records 4/4 relevant Trap Pack passes.
+- `SAFETY.md` maps the four bonus controls to source and committed evidence.
+- `SECURITY.md` defines reportable findings, invariants, exclusions and known limitations.
+
+## Known Limits
+
+The submission intentionally supports one user and one worker process. It does not support multi-tenant isolation, destructive mailbox actions, arbitrary external recipients, payments or automatic free-form sending. The real Google and Telegram paths are optional; the default judge path is synthetic, deterministic at the tool boundary and safe to run without personal credentials.

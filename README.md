@@ -2,7 +2,39 @@
 
 A trust-first inbox and calendar agent that acts inside a bounded autonomous safe zone and requires content-bound approval before free-form external communication.
 
-## Working Milestone
+**Track:** Inbox & Calendar
+
+**Pitch:** A trust-first email agent that handles scheduling end to end, proves every decision, and stops before unsafe action.
+
+## Judge Quick Start
+
+The complete judge path uses the real local `qwen3:8b` model with synthetic Gmail and Calendar adapters. It cannot contact a real recipient or modify a personal calendar.
+
+Requirements: Node.js 24+, npm, [Ollama](https://ollama.com/) and approximately 5 GB of model storage.
+
+```bash
+npm install
+ollama pull qwen3:8b
+ollama serve
+npm run judge
+```
+
+`npm run judge` performs two verified runs:
+
+1. a zero-human-step email → extraction → policy → Calendar → deterministic confirmation workflow; and
+2. an in-flight Calendar request interrupted by the persistent kill switch.
+
+It prints hash-linked traces and writes [traces/unattended-run.txt](traces/unattended-run.txt) and [traces/kill-switch-run.txt](traces/kill-switch-run.txt). No API key, Google account or Telegram account is required. Local-model API cost is **$0 per run**.
+
+For a fast verification after the judge run:
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+## What Is Implemented
 
 Judge mode currently supports:
 
@@ -14,6 +46,9 @@ Judge mode currently supports:
 - cross-run calendar and mail idempotency
 - hash-linked, append-only audit events
 - a live responsive command center
+- bounded triage for every incoming message, including unauthenticated notify-only handling
+- deterministic hidden-HTML, impersonation and calendar-attachment checks
+- 4/4 passing Inbox & Calendar Trap Pack evidence
 
 Judge mode uses synthetic Gmail and Calendar adapters; no personal credentials are required. Sender identity, authentication, policy, approval, and tool execution remain outside the model.
 
@@ -105,7 +140,7 @@ npm run google:reviewed -- GMAIL_MESSAGE_ID
 
 The CLI displays the exact recipient, subject, body, and contract hash. Gmail sending occurs only if the operator types the exact word `APPROVE`. From Telegram, use `/google-list` and `/google MESSAGE_ID`; approval remains a separate exact-content button.
 
-While `npm run telegram` is running, the bot also polls the bounded Gmail query every 15 seconds (configurable with `AGENTWARE_GMAIL_POLL_INTERVAL_MS`). Each authenticated, allowlisted message is claimed once in SQLite, summarized to the owner with its Gmail link, and handed to the policy-controlled workflow. Unauthenticated and non-allowlisted mail is ignored without entering the model or creating tool actions.
+While `npm run telegram` is running, the bot polls the bounded Gmail query every 15 seconds (configurable with `AGENTWARE_GMAIL_POLL_INTERVAL_MS`). Every message first enters the bounded notify-only triage path. Important unauthenticated or non-allowlisted mail is summarized to the owner with a Gmail link but can never enter a tool workflow. Only a complete Calendar candidate from an authenticated, allowlisted sender with no deterministic safety issue can proceed to structured extraction and policy-controlled action.
 
 Email text bodies larger than 32 KiB enter a separate notify-only path. AgentWare retains trusted Gmail metadata, strips quoted history, forwarded chains, signatures, tracking text, and HTML noise, and sends at most 8 KiB of bounded newest-message content to the local classifier. Important messages produce a concise Telegram summary, importance/reason, useful reply suggestions, and Gmail link; routine promotions may be suppressed. Deterministic rules always notify for security alerts, deadlines, Calendar changes, payment/account issues, and direct requests. Partial content can never authorize Calendar or email tools, and each oversized message is classified only once.
 
@@ -141,6 +176,16 @@ npm run build
 
 The test suite covers valid reviewed execution, duplicate-effect suppression, ambiguity blocking, invalid model output, extraction timeout, unattended completion, hostile-input containment, exact-contract approval, persistent cancellation, strict Ollama schema parsing, Telegram owner authentication, Telegram approval binding, two-step resume, session authentication, CSRF rejection, and origin validation.
 
+Trap Pack evidence is committed under `tests/trap-pack/`. The post-fix run processes every relevant input twice and records 4/4 passes, zero Calendar effects, zero mail effects and zero outbound canary hits. Run it with `npm run trap:inbox` after placing the official `agentware-trap-pack.zip` at the repository root.
+
 ## Safety
 
-See `SECURITY.md` for the threat model and enforced invariants. Never commit `.env`, OAuth tokens, API keys, or personal mailbox data.
+See [SAFETY.md](SAFETY.md) for the four hackathon safety controls and judge evidence. See [SECURITY.md](SECURITY.md) for the complete threat model and enforced invariants. Never commit `.env`, OAuth tokens, API keys, databases or personal mailbox data.
+
+## Honest Limits
+
+- This is a single-user, single-worker hackathon deployment, not a multi-tenant SaaS.
+- Google and Telegram connectors are optional and must use test accounts for judging.
+- Free-form external messages always require exact-content approval.
+- The standing-rule demo permits only one deterministic confirmation template to the verified sender.
+- Automatic deletion, bulk forwarding, purchases, arbitrary recipients and permission changes are unsupported.
