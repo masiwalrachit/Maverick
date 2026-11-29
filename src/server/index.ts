@@ -27,7 +27,7 @@ app.use((req, res, next) => {
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "agentware-inbox-operator", time: new Date().toISOString() });
+  res.json({ ok: true, service: "maverick-inbox-operator", time: new Date().toISOString() });
 });
 
 app.get("/api/session", (req, res) => {
@@ -44,7 +44,7 @@ app.get("/api/google/oauth/callback", async (req, res) => {
     return res
       .status(200)
       .type("html")
-      .send("<!doctype html><title>Google connected</title><h1>Google connected safely</h1><p>You can close this tab and return to AgentWare.</p>");
+      .send("<!doctype html><title>Google connected</title><h1>Google connected safely</h1><p>You can close this tab and return to Maverick.</p>");
   } catch (error) {
     return res
       .status(400)
@@ -58,7 +58,7 @@ app.use("/api", (req, res, next) => {
   if (
     !validateProtectedRequest({
       cookieHeader: req.get("cookie"),
-      csrfHeader: req.get("x-agentware-csrf"),
+      csrfHeader: req.get("x-maverick-csrf") ?? req.get("x-agentware-csrf"),
       origin: req.get("origin")
     })
   ) {
@@ -146,5 +146,5 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
 });
 
 app.listen(port, host, () => {
-  console.log(`AgentWare API listening on http://${host}:${port}`);
+  console.log(`Maverick API listening on http://${host}:${port}`);
 });

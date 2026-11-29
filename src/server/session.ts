@@ -36,7 +36,8 @@ export function validateProtectedRequest(input: {
   csrfHeader?: string;
   origin?: string;
 }): boolean {
-  const cookieToken = parseCookie(input.cookieHeader, "agentware_session");
+  const cookieToken =
+    parseCookie(input.cookieHeader, "maverick_session") ?? parseCookie(input.cookieHeader, "agentware_session");
   return (
     isAllowedOrigin(input.origin) &&
     constantTimeEqual(cookieToken, localSessionToken) &&
@@ -45,5 +46,5 @@ export function validateProtectedRequest(input: {
 }
 
 export function sessionCookie(): string {
-  return `agentware_session=${encodeURIComponent(localSessionToken)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400`;
+  return `maverick_session=${encodeURIComponent(localSessionToken)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400`;
 }

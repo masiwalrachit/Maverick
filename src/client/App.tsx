@@ -24,7 +24,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
-      ...(csrfToken ? { "X-AgentWare-CSRF": csrfToken } : {}),
+      ...(csrfToken ? { "X-Maverick-CSRF": csrfToken } : {}),
       ...(options?.headers ?? {})
     }
   });
@@ -181,9 +181,9 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">A</div>
+          <div className="brand-mark" aria-hidden="true">M</div>
           <div>
-            <strong>AgentWare</strong>
+            <strong>Maverick</strong>
             <span>Trust-first inbox operator</span>
           </div>
         </div>

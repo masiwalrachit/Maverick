@@ -73,7 +73,7 @@ async function generateUnattendedTrace(): Promise<string> {
   if (getAuditEvents(runId).some((event) => event.type.startsWith("approval."))) {
     throw new Error("Unattended run unexpectedly required human approval");
   }
-  return saveTrace("unattended-run.txt", "AgentWare judge trace: unattended inbox-to-result run", runId, [
+  return saveTrace("unattended-run.txt", "Maverick judge trace: unattended inbox-to-result run", runId, [
     `model=${extractor.name}`,
     "human_steps=0",
     "calendar_effects=1",
@@ -130,7 +130,7 @@ async function generateKillSwitchTrace(): Promise<string> {
   if (dashboardState().calendarEvents.length || countOutboxMessages()) {
     throw new Error("A protected effect escaped after the kill switch");
   }
-  return saveTrace("kill-switch-run.txt", "AgentWare judge trace: in-flight kill switch", runId, [
+  return saveTrace("kill-switch-run.txt", "Maverick judge trace: in-flight kill switch", runId, [
     `active_runs_cancelled=${cancelledCount}`,
     "provider_request_aborted=true",
     "calendar_effects=0",

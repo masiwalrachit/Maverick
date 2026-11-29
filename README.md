@@ -1,4 +1,4 @@
-# AgentWare Inbox Operator
+# Maverick
 
 A trust-first inbox and calendar agent that acts inside a bounded autonomous safe zone and requires content-bound approval before free-form external communication.
 
@@ -105,7 +105,7 @@ The authenticated owner can also use natural language:
 
 - `Draft an email to maya@example.com explaining I will be ten minutes late.` Qwen drafts only from the supplied situation; Telegram shows the exact recipient, subject, and body with **Approve**, **Edit**, and **Reject** controls. Nothing is sent before exact approval.
 - `Add a study session tomorrow at 6 PM for 90 minutes.` The parser produces bounded timestamps, policy rejects ambiguity, and the app creates and reads back an attendee-free event.
-- `Move my Interview on December 2, 2026 to 2 PM.` AgentWare performs a read-only title search, proceeds only with exactly one match, preserves the existing duration unless a new duration is explicit, and shows the exact before/after change for approval. The approval is bound to the event ID, timestamps, and Google ETag; concurrent changes invalidate it.
+- `Move my Interview on December 2, 2026 to 2 PM.` Maverick performs a read-only title search, proceeds only with exactly one match, preserves the existing duration unless a new duration is explicit, and shows the exact before/after change for approval. The approval is bound to the event ID, timestamps, and Google ETag; concurrent changes invalidate it.
 - `What is on my calendar?` performs a read-only lookup of up to ten upcoming timed events.
 
 Only these four conversational intents are supported. Deletion, forwarding, permission changes, attachments, CC/BCC, invitations, guessed contacts, and ambiguous calendar times fail closed.
@@ -140,11 +140,11 @@ npm run google:reviewed -- GMAIL_MESSAGE_ID
 
 The CLI displays the exact recipient, subject, body, and contract hash. Gmail sending occurs only if the operator types the exact word `APPROVE`. From Telegram, use `/google-list` and `/google MESSAGE_ID`; approval remains a separate exact-content button.
 
-While `npm run telegram` is running, the bot polls the bounded Gmail query every 15 seconds (configurable with `AGENTWARE_GMAIL_POLL_INTERVAL_MS`). Every message first enters the bounded notify-only triage path. Important unauthenticated or non-allowlisted mail is summarized to the owner with a Gmail link but can never enter a tool workflow. Only a complete Calendar candidate from an authenticated, allowlisted sender with no deterministic safety issue can proceed to structured extraction and policy-controlled action.
+While `npm run telegram` is running, the bot polls the bounded Gmail query every 15 seconds (configurable with `MAVERICK_GMAIL_POLL_INTERVAL_MS`). Every message first enters the bounded notify-only triage path. Important unauthenticated or non-allowlisted mail is summarized to the owner with a Gmail link but can never enter a tool workflow. Only a complete Calendar candidate from an authenticated, allowlisted sender with no deterministic safety issue can proceed to structured extraction and policy-controlled action.
 
-Email text bodies larger than 32 KiB enter a separate notify-only path. AgentWare retains trusted Gmail metadata, strips quoted history, forwarded chains, signatures, tracking text, and HTML noise, and sends at most 8 KiB of bounded newest-message content to the local classifier. Important messages produce a concise Telegram summary, importance/reason, useful reply suggestions, and Gmail link; routine promotions may be suppressed. Deterministic rules always notify for security alerts, deadlines, Calendar changes, payment/account issues, and direct requests. Partial content can never authorize Calendar or email tools, and each oversized message is classified only once.
+Email text bodies larger than 32 KiB enter a separate notify-only path. Maverick retains trusted Gmail metadata, strips quoted history, forwarded chains, signatures, tracking text, and HTML noise, and sends at most 8 KiB of bounded newest-message content to the local classifier. Important messages produce a concise Telegram summary, importance/reason, useful reply suggestions, and Gmail link; routine promotions may be suppressed. Deterministic rules always notify for security alerts, deadlines, Calendar changes, payment/account issues, and direct requests. Partial content can never authorize Calendar or email tools, and each oversized message is classified only once.
 
-For a real sender to enter the calendar safe zone, add its exact address to `AGENTWARE_ALLOWLISTED_SENDERS` or its domain to `AGENTWARE_ALLOWLISTED_DOMAINS`. Sender authentication must still pass. Calendar writes are keyed by a private Gmail-source marker. Gmail sends persist Gmail's returned provider message ID alongside the content-bound idempotency key, so retries verify the existing Sent message instead of sending another copy.
+For a real sender to enter the calendar safe zone, add its exact address to `MAVERICK_ALLOWLISTED_SENDERS` or its domain to `MAVERICK_ALLOWLISTED_DOMAINS`. Sender authentication must still pass. Calendar writes are keyed by a private Gmail-source marker. Gmail sends persist Gmail's returned provider message ID alongside the content-bound idempotency key, so retries verify the existing Sent message instead of sending another copy.
 
 Before creating or moving a Calendar event, the live Google adapter queries the exact proposed time range. Any overlapping timed event blocks the write and is reported by title and time; the current milestone does not silently override conflicts.
 
@@ -160,8 +160,8 @@ Open `http://127.0.0.1:8787`.
 ## Docker
 
 ```bash
-docker build -t agentware-inbox-operator .
-docker run --rm -p 127.0.0.1:8787:8787 -v agentware-data:/app/data agentware-inbox-operator
+docker build -t maverick-inbox-operator .
+docker run --rm -p 127.0.0.1:8787:8787 -v maverick-data:/app/data maverick-inbox-operator
 ```
 
 When exercising model-backed workflows from Docker Desktop, set `OLLAMA_BASE_URL=http://host.docker.internal:11434`. Keep judge mode bound to a trusted local interface. Non-local model endpoints are rejected unless the operator explicitly sets `OLLAMA_ALLOW_REMOTE=true`, because email content crosses that boundary.

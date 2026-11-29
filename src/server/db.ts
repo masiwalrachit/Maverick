@@ -13,7 +13,7 @@ import type {
 } from "../shared/types.js";
 import { canonicalJson, sha256 } from "./hash.js";
 
-const databasePath = resolve(process.env.DATABASE_PATH ?? "./data/agentware.db");
+const databasePath = resolve(process.env.DATABASE_PATH ?? "./data/maverick.db");
 mkdirSync(dirname(databasePath), { recursive: true });
 
 export const db = new DatabaseSync(databasePath);
@@ -231,7 +231,7 @@ export function formatRunTrace(runId: string): string {
   if (!run) throw new Error(`Run ${runId} was not found`);
   const events = getAuditEvents(runId);
   const lines = [
-    `AgentWare trace ${run.id}`,
+    `Maverick trace ${run.id}`,
     `scenario=${run.scenario} status=${run.status} step=${run.currentStep}`,
     `audit_chain=${verifyAuditChain(runId) ? "verified" : "INVALID"} events=${events.length}`
   ];

@@ -14,7 +14,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 const transport = new TelegramBotApi(token);
 const controller = new TelegramController(transport, ownerChatId, ownerUserId);
-console.log("AgentWare Telegram owner channel is running");
+console.log("Maverick Telegram owner channel is running");
 const recovered = await controller.recoverPendingApprovals();
 if (recovered > 0) console.log(`Restored ${recovered} pending Telegram approval${recovered === 1 ? "" : "s"}`);
 await Promise.all([

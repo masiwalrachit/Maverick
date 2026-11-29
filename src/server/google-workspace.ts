@@ -305,7 +305,7 @@ function rawReply(action: MailToolAction, rfc822MessageId: string): string {
     `To: ${safeHeader(action.recipient, "Recipient")}`,
     `Subject: ${encodeSubject(action.subject)}`,
     `Message-ID: ${rfc822MessageId}`,
-    `X-AgentWare-Idempotency-Key: ${safeHeader(action.idempotencyKey, "Idempotency key")}`,
+    `X-Maverick-Idempotency-Key: ${safeHeader(action.idempotencyKey, "Idempotency key")}`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64"
@@ -337,7 +337,12 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
 
   constructor(private readonly auth = new GoogleAuthService()) {}
 
-  async listMessages(query = process.env.AGENTWARE_GMAIL_QUERY ?? "is:unread newer_than:7d -from:me", limit = 5) {
+  async listMessages(
+    query = process.env.MAVERICK_GMAIL_QUERY ??
+      process.env.AGENTWARE_GMAIL_QUERY ??
+      "is:unread newer_than:7d -from:me",
+    limit = 5
+  ) {
     const params = new URLSearchParams({ q: query, maxResults: String(Math.min(Math.max(limit, 1), 20)) });
     const response = await this.auth.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`);
     const list = messageListSchema.parse(await parseGoogleJson(response));
@@ -548,7 +553,7 @@ export class GoogleWorkspaceAdapter implements ToolAdapter {
     const existing = calendarListSchema.parse(await parseGoogleJson(listed)).items?.[0];
     const body = {
       summary: event.title,
-      description: `Managed by AgentWare from ${event.sourceLink}`,
+      description: `Managed by Maverick from ${event.sourceLink}`,
       start: { dateTime: event.startsAt },
       end: { dateTime: event.endsAt },
       extendedProperties: { private: { agentwareSourceMessageId: event.sourceMessageId } }

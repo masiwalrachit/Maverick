@@ -369,7 +369,7 @@ export class TelegramController {
       const active = state.runs.filter((run) => ["queued", "running", "waiting_approval"].includes(run.status)).length;
       await this.transport.sendMessage(
         this.ownerChatId,
-        `AgentWare is ${state.halted ? "HALTED" : "ready"}. Active runs: ${active}. Recent runs: ${state.runs.length}.`
+        `Maverick is ${state.halted ? "HALTED" : "ready"}. Active runs: ${active}. Recent runs: ${state.runs.length}.`
       );
       return;
     }
@@ -553,7 +553,7 @@ export class TelegramController {
     return this.transport.sendMessage(
       this.ownerChatId,
       [
-        "AgentWare owner controls:",
+        "Maverick owner controls:",
         "/demo — run the seeded inbox workflow",
         "/google-list — list recent matching Gmail messages",
         "/google MESSAGE_ID — run the real Gmail and Calendar workflow",
@@ -595,7 +595,9 @@ export async function runGmailInboxPolling(
   controller: TelegramController,
   signal: AbortSignal,
   adapter: GmailInboxSource = new GoogleWorkspaceAdapter(),
-  intervalMs = Number(process.env.AGENTWARE_GMAIL_POLL_INTERVAL_MS ?? 15_000)
+  intervalMs = Number(
+    process.env.MAVERICK_GMAIL_POLL_INTERVAL_MS ?? process.env.AGENTWARE_GMAIL_POLL_INTERVAL_MS ?? 15_000
+  )
 ): Promise<void> {
   const boundedIntervalMs = Math.min(Math.max(intervalMs, 5_000), 5 * 60_000);
   while (!signal.aborted) {

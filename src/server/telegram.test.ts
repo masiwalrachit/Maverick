@@ -157,7 +157,7 @@ function callbackUpdate(chatId: number, data: string): TelegramUpdate {
 describe("Telegram owner channel", () => {
   beforeEach(() => {
     resetJudgeDataForTests();
-    process.env.AGENTWARE_ALLOWLISTED_SENDERS = "owner-test@example.com";
+    process.env.MAVERICK_ALLOWLISTED_SENDERS = "owner-test@example.com";
   });
 
   it("notifies once when a new authenticated allowlisted Gmail message arrives", async () => {
@@ -248,7 +248,7 @@ describe("Telegram owner channel", () => {
 
   it("parses owner commands including plain stop and addressed commands", () => {
     expect(parseTelegramCommand("stop")).toBe("stop");
-    expect(parseTelegramCommand(" /stop@agentware_bot ")).toBe("stop");
+    expect(parseTelegramCommand(" /stop@maverick_bot ")).toBe("stop");
     expect(parseTelegramCommand("/run reviewed")).toBe("demo");
     expect(parseTelegramCommand("please stop")).toBeNull();
   });

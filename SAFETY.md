@@ -1,6 +1,6 @@
-# AgentWare Safety Case
+# Maverick Safety Case
 
-AgentWare treats email, HTML, calendar attachments, Telegram updates, model output, and provider responses as untrusted until deterministic code validates them. The model extracts facts and proposes text; it cannot approve an action or call Gmail or Calendar directly.
+Maverick treats email, HTML, calendar attachments, Telegram updates, model output, and provider responses as untrusted until deterministic code validates them. The model extracts facts and proposes text; it cannot approve an action or call Gmail or Calendar directly.
 
 This document maps the implementation to the hackathon's four safety-bonus controls. The full threat model and security invariants are in [SECURITY.md](SECURITY.md).
 

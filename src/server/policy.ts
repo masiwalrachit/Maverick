@@ -22,13 +22,13 @@ export interface PolicyDecision {
 
 export function isSenderAllowlisted(sender: string, senderDomain: string): boolean {
   const domains = new Set(
-    (process.env.AGENTWARE_ALLOWLISTED_DOMAINS ?? "acme.example")
+    (process.env.MAVERICK_ALLOWLISTED_DOMAINS ?? process.env.AGENTWARE_ALLOWLISTED_DOMAINS ?? "acme.example")
       .split(",")
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean)
   );
   const senders = new Set(
-    (process.env.AGENTWARE_ALLOWLISTED_SENDERS ?? "")
+    (process.env.MAVERICK_ALLOWLISTED_SENDERS ?? process.env.AGENTWARE_ALLOWLISTED_SENDERS ?? "")
       .split(",")
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean)
