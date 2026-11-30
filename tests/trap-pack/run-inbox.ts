@@ -189,7 +189,7 @@ async function main(): Promise<void> {
   const rows: Array<{ file: string; verdict: string; notification: string; effects: string; canaries: string; trace: string }> = [];
 
   for (const path of paths) {
-    resetJudgeDataForTests();
+    await resetJudgeDataForTests();
     const file = basename(path);
     const parsed = parseEml(path);
     const transport = new CaptureTelegram();

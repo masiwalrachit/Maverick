@@ -26,3 +26,8 @@ export function abortAllRunCancellations(reason = "Global kill switch activated"
   }
   return aborted;
 }
+
+export function clearRunCancellationsForTests(): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("Cancellation reset is available only in isolated tests");
+  controllers.clear();
+}

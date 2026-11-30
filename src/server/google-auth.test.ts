@@ -3,8 +3,8 @@ import { getEncryptedCredential, resetJudgeDataForTests } from "./db.js";
 import { GOOGLE_SCOPES, GoogleAuthService, GoogleTokenVault } from "./google-auth.js";
 
 describe("Google OAuth and encrypted token vault", () => {
-  beforeEach(() => {
-    resetJudgeDataForTests();
+  beforeEach(async () => {
+    await resetJudgeDataForTests();
     vi.stubEnv("GOOGLE_CLIENT_ID", "client-id.apps.googleusercontent.com");
     vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-client-secret");
     vi.stubEnv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8787/api/google/oauth/callback");

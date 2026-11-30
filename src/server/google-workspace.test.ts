@@ -36,7 +36,7 @@ const gmailHeaders = [
 ];
 
 describe("Google Workspace adapter", () => {
-  beforeEach(() => resetJudgeDataForTests());
+  beforeEach(async () => resetJudgeDataForTests());
 
   it("requires trusted aligned Gmail authentication identities", () => {
     expect(gmailSenderAuthenticated(gmailHeaders, "acme.example")).toBe(true);

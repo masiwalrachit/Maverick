@@ -84,7 +84,7 @@ function intent(overrides: Partial<ConversationIntent>): ConversationIntent {
 }
 
 describe("Telegram conversation actions", () => {
-  beforeEach(() => resetJudgeDataForTests());
+  beforeEach(async () => resetJudgeDataForTests());
 
   it("detects explicit dates deterministically instead of trusting the model", () => {
     expect(hasExplicitDateReference("Move my interview on December 2, 2026 to 2 PM")).toBe(true);

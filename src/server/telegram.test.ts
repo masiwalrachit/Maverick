@@ -155,8 +155,8 @@ function callbackUpdate(chatId: number, data: string): TelegramUpdate {
 }
 
 describe("Telegram owner channel", () => {
-  beforeEach(() => {
-    resetJudgeDataForTests();
+  beforeEach(async () => {
+    await resetJudgeDataForTests();
     process.env.MAVERICK_ALLOWLISTED_SENDERS = "owner-test@example.com";
   });
 

@@ -29,7 +29,7 @@ function run(scenario: "reschedule" | "autopilot" | "hostile", extractor: EmailE
 }
 
 describe("bounded inbox workflow", () => {
-  beforeEach(() => resetJudgeDataForTests());
+  beforeEach(async () => resetJudgeDataForTests());
 
   it("valid: completes extraction, policy, exact approval, execution, verification, and trace", async () => {
     const runId = run("reschedule");

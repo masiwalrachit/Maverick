@@ -55,7 +55,7 @@ function saveTrace(name: string, title: string, runId: string, assertions: strin
 }
 
 async function generateUnattendedTrace(): Promise<string> {
-  resetJudgeDataForTests();
+  await resetJudgeDataForTests();
   const extractor = new OllamaExtractor();
   const runId = startRun("autopilot", {
     extractor,
@@ -83,7 +83,7 @@ async function generateUnattendedTrace(): Promise<string> {
 }
 
 async function generateKillSwitchTrace(): Promise<string> {
-  resetJudgeDataForTests();
+  await resetJudgeDataForTests();
   let signalToolStarted!: () => void;
   const toolStarted = new Promise<void>((resolvePromise) => {
     signalToolStarted = resolvePromise;

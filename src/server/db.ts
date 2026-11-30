@@ -12,6 +12,7 @@ import type {
   Scenario
 } from "../shared/types.js";
 import { canonicalJson, sha256 } from "./hash.js";
+import { abortAllRunCancellations, clearRunCancellationsForTests } from "./run-cancellation.js";
 
 const databasePath = resolve(process.env.DATABASE_PATH ?? "./data/maverick.db");
 mkdirSync(dirname(databasePath), { recursive: true });
@@ -532,8 +533,23 @@ export function dashboardState(): DashboardState {
   return { halted: isHalted(), runs, events, contracts, calendarEvents };
 }
 
-export function resetJudgeDataForTests(): void {
+export async function resetJudgeDataForTests(): Promise<void> {
   if (process.env.NODE_ENV !== "test") throw new Error("Destructive reset is available only in isolated tests");
+  setHalted(true);
+  abortAllRunCancellations("Isolated test state is resetting");
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    const row = db
+      .prepare("SELECT COUNT(*) AS count FROM runs WHERE status IN ('queued', 'running')")
+      .get() as { count: number };
+    if (Number(row.count) === 0) break;
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 5));
+  }
+  const active = db
+    .prepare("SELECT COUNT(*) AS count FROM runs WHERE status IN ('queued', 'running')")
+    .get() as { count: number };
+  if (Number(active.count) > 0) throw new Error("Active workflows did not stop before isolated test reset");
+  clearRunCancellationsForTests();
   db.exec("BEGIN IMMEDIATE");
   try {
     db.exec(
