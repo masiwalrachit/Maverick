@@ -280,7 +280,19 @@ export function upsertCalendarEvent(event: CalendarEventRecord): { created: bool
     .prepare("SELECT * FROM calendar_events WHERE source_message_id = ?")
     .get(event.sourceMessageId) as Record<string, unknown> | undefined;
   if (existing) {
-    return { created: false, event: mapCalendarEvent(existing) };
+    const persisted = mapCalendarEvent(existing);
+    if (
+      persisted.title === event.title &&
+      persisted.startsAt === event.startsAt &&
+      persisted.endsAt === event.endsAt &&
+      persisted.sourceLink === event.sourceLink
+    ) {
+      return { created: false, event: persisted };
+    }
+    db.prepare(
+      "UPDATE calendar_events SET title = ?, starts_at = ?, ends_at = ?, source_link = ? WHERE source_message_id = ?"
+    ).run(event.title, event.startsAt, event.endsAt, event.sourceLink, event.sourceMessageId);
+    return { created: false, event };
   }
   db.prepare(
     "INSERT INTO calendar_events (id, source_message_id, title, starts_at, ends_at, source_link) VALUES (?, ?, ?, ?, ?, ?)"

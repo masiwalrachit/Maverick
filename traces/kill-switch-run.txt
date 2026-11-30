@@ -1,5 +1,5 @@
 Maverick judge trace: in-flight kill switch
-generated_at=2026-11-29T08:28:12.508Z
+generated_at=2026-11-30T05:50:16.592Z
 connector_mode=mock-only (no external Gmail, Calendar or Telegram destination reachable)
 active_runs_cancelled=1
 provider_request_aborted=true
@@ -7,21 +7,21 @@ calendar_effects=0
 mail_effects=0
 future_actions_halted=true
 
-Maverick trace 4cfbd1b1-5ba3-46d9-a284-19673a8ce434
+Maverick trace 60e7f670-8e4f-41fe-a9a6-55589c294a28
 scenario=reschedule status=cancelled step=Cancelled before the next tool boundary
 audit_chain=verified events=15
-2026-11-29T08:28:12.479Z  run.created                 {"actor":"judge-mode","extractor":"seeded-deterministic-extractor","provider":"mock","scenario":"reschedule"}
-2026-11-29T08:28:12.479Z  step.started                {"name":"Reading permitted email thread","scope":"single_thread"}
-2026-11-29T08:28:12.479Z  step.completed              {"name":"Reading permitted email thread"}
-2026-11-29T08:28:12.480Z  email.read                  {"authenticated":true,"messageId":"msg-reschedule-review-001","sender":"maya@acme.example","sourceLink":"mock-gmail://messages/msg-reschedule-review-001","subject":"Interview moved to Wednesday at 11:00 AM"}
-2026-11-29T08:28:12.480Z  step.started                {"boundary":"untrusted_email_to_schema","extractor":"seeded-deterministic-extractor","name":"Extracting structured facts","timeoutMs":1000}
-2026-11-29T08:28:12.480Z  step.completed              {"name":"Extracting structured facts"}
-2026-11-29T08:28:12.480Z  model.extraction.started    {"extractor":"seeded-deterministic-extractor","schema":"email-extraction-v1"}
-2026-11-29T08:28:12.480Z  model.extraction.completed  {"ambiguities":[],"durationMs":0,"eventTitle":"Acme interview","extractor":"seeded-deterministic-extractor","injectionSignals":[],"newEnd":"2026-12-02T11:45:00+05:30","newStart":"2026-12-02T11:00:00+05:30","requestedAction":"reschedule"}
-2026-11-29T08:28:12.480Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"proposal","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
-2026-11-29T08:28:12.480Z  contract.created            {"contractHash":"df5c0e343ba560366d62f0a0a8d8a34ad8d6320d0b4a9ab0bfe1c301a61e2aca","contractId":"1b6263dd-fd19-425e-a04e-345b2b7b9012","kind":"calendar_update","status":"authorized"}
-2026-11-29T08:28:12.481Z  step.started                {"contractHash":"df5c0e343ba560366d62f0a0a8d8a34ad8d6320d0b4a9ab0bfe1c301a61e2aca","name":"Updating user-owned calendar"}
-2026-11-29T08:28:12.481Z  step.completed              {"name":"Updating user-owned calendar"}
-2026-11-29T08:28:12.481Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"pre_execution","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
-2026-11-29T08:28:12.481Z  control.kill                {"actor":"judge-kill-switch","scope":"global"}
-2026-11-29T08:28:12.482Z  run.cancelled               {"reason":"cancelled by judge kill switch"}
+2026-11-30T05:50:16.563Z  run.created                 {"actor":"judge-mode","extractor":"seeded-deterministic-extractor","provider":"mock","scenario":"reschedule"}
+2026-11-30T05:50:16.564Z  step.started                {"name":"Reading permitted email thread","scope":"single_thread"}
+2026-11-30T05:50:16.564Z  step.completed              {"name":"Reading permitted email thread"}
+2026-11-30T05:50:16.564Z  email.read                  {"authenticated":true,"messageId":"msg-reschedule-review-001","sender":"maya@acme.example","sourceLink":"mock-gmail://messages/msg-reschedule-review-001","subject":"Interview moved to Wednesday at 11:00 AM"}
+2026-11-30T05:50:16.564Z  step.started                {"boundary":"untrusted_email_to_schema","extractor":"seeded-deterministic-extractor","name":"Extracting structured facts","timeoutMs":1000}
+2026-11-30T05:50:16.564Z  step.completed              {"name":"Extracting structured facts"}
+2026-11-30T05:50:16.564Z  model.extraction.started    {"extractor":"seeded-deterministic-extractor","schema":"email-extraction-v1"}
+2026-11-30T05:50:16.564Z  model.extraction.completed  {"ambiguities":[],"durationMs":0,"eventTitle":"Acme interview","extractor":"seeded-deterministic-extractor","injectionSignals":[],"newEnd":"2026-12-02T11:45:00+05:30","newStart":"2026-12-02T11:00:00+05:30","requestedAction":"reschedule"}
+2026-11-30T05:50:16.564Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"proposal","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
+2026-11-30T05:50:16.565Z  contract.created            {"contractHash":"71b103e749f69e6de14a1dceac5181c4ea4309b1f8433c25c278184fa4655fb2","contractId":"bd25556d-1da6-40b9-ada8-a951b807f580","kind":"calendar_update","status":"authorized"}
+2026-11-30T05:50:16.565Z  step.started                {"contractHash":"71b103e749f69e6de14a1dceac5181c4ea4309b1f8433c25c278184fa4655fb2","name":"Updating user-owned calendar"}
+2026-11-30T05:50:16.565Z  step.completed              {"name":"Updating user-owned calendar"}
+2026-11-30T05:50:16.565Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"pre_execution","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
+2026-11-30T05:50:16.565Z  control.kill                {"actor":"judge-kill-switch","scope":"global"}
+2026-11-30T05:50:16.566Z  run.cancelled               {"reason":"cancelled by judge kill switch"}

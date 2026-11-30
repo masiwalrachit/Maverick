@@ -1,0 +1,111 @@
+{
+  "title": "Maverick — Trust-first inbox operator",
+  "cut": "fast-tour",
+  "aspect": "16:9",
+  "beat": 0.4,
+  "scenes": [
+    {
+      "kind": "title",
+      "seconds": 1.4,
+      "heading": "Let inbox\n**work.**",
+      "step": "AUTONOMY, WITH PROOF",
+      "tone": "accent",
+      "transition": "zoom"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2.2,
+      "address": "Maverick / Judge Mode",
+      "image": "maverick-top.png",
+      "focus": [
+        { "at": 0, "x": 0.26, "y": 0.25, "zoom": 1.05 },
+        { "at": 0.65, "x": 0.74, "y": 0.29, "zoom": 1.42 }
+      ],
+      "clicks": [{ "at": 0.74, "x": 0.75, "y": 0.29 }],
+      "caption": "Meet Maverick.",
+      "transition": "push"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Email → Calendar",
+      "image": "maverick-top.png",
+      "focus": [
+        { "at": 0, "x": 0.65, "y": 0.48, "zoom": 1.18 },
+        { "at": 0.7, "x": 0.73, "y": 0.48, "zoom": 1.72 }
+      ],
+      "caption": "Plans get booked.",
+      "transition": "slide"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Hash-linked evidence",
+      "image": "maverick-top.png",
+      "focus": [
+        { "at": 0, "x": 0.5, "y": 0.68, "zoom": 1.25 },
+        { "at": 0.72, "x": 0.51, "y": 0.74, "zoom": 1.75 }
+      ],
+      "caption": "Every step proved.",
+      "transition": "blur"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Policy engine",
+      "image": "maverick-hostile.png",
+      "focus": [
+        { "at": 0, "x": 0.2, "y": 0.68, "zoom": 1.2 },
+        { "at": 0.58, "x": 0.51, "y": 0.71, "zoom": 1.8 }
+      ],
+      "clicks": [{ "at": 0.3, "x": 0.15, "y": 0.73 }],
+      "caption": "Unsafe? Blocked.",
+      "transition": "flash"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Content-bound approval",
+      "image": "maverick-top.png",
+      "focus": [
+        { "at": 0, "x": 0.82, "y": 0.62, "zoom": 1.18 },
+        { "at": 0.65, "x": 0.86, "y": 0.76, "zoom": 1.9 }
+      ],
+      "caption": "Exact approval.",
+      "transition": "wipe"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Verified once",
+      "image": "maverick-top.png",
+      "focus": [
+        { "at": 0, "x": 0.28, "y": 0.7, "zoom": 1.25 },
+        { "at": 0.7, "x": 0.5, "y": 0.62, "zoom": 1.62 }
+      ],
+      "caption": "One trusted reply.",
+      "transition": "push"
+    },
+    {
+      "kind": "browser",
+      "seconds": 2,
+      "address": "Emergency control",
+      "image": "maverick-controls.png",
+      "focus": [
+        { "at": 0, "x": 0.72, "y": 0.4, "zoom": 1.25 },
+        { "at": 0.65, "x": 0.85, "y": 0.39, "zoom": 1.95 }
+      ],
+      "clicks": [{ "at": 0.78, "x": 0.85, "y": 0.41 }],
+      "caption": "Stop every tool.",
+      "transition": "iris"
+    },
+    {
+      "kind": "outro",
+      "seconds": 2.4,
+      "heading": "Trust,\nthen act.",
+      "sub": "Maverick · trust-first inbox operator",
+      "tone": "invert",
+      "transition": "zoom"
+    }
+  ]
+}

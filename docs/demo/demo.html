@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maverick — Trust-first inbox operator</title>
+
+<style>
+  :root { --bg: #f3f6f2; --surface: #ffffff; --text: #18201c; --muted: #68736c; --border: #dce3dc; --accent: #1e5d41; --accent-text: #ffffff; --r: 18px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 16px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 14px; }
+  h1 { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; font-weight: 800; line-height: 1.2; }
+  p { margin: 0; line-height: 1.7; }
+  a { color: var(--text); overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .sm { font-size: 12px; }
+  .lg { font-size: 16px; }
+  .strong { font-size: 16px; font-weight: 500; }
+  .stack { display: flex; flex-direction: column; gap: 4px; }
+  .gap-10 { gap: 10px; } .gap-12 { gap: 12px; }
+  .center { text-align: center; }
+  .spread { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 20px; }
+  .player { border-radius: var(--r); overflow: hidden; border: 1px solid var(--border); background: #000; box-shadow: 0 12px 32px rgb(0 0 0 / 10%); }
+  video { display: block; width: 100%; height: 100%; aspect-ratio: 1280 / 720; object-fit: contain; background: #000; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: min(var(--r), 12px); background: var(--surface); border: 1px solid var(--border); text-decoration: none; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  .btn:hover { filter: brightness(0.96); }
+  .qr-row { display: flex; align-items: center; gap: 16px; }
+  .qr { flex: none; width: 96px; padding: 8px; background: #fff; border-radius: 10px; border: 1px solid var(--border); }
+  .qr svg { display: block; width: 100%; height: auto; }
+  .credit { display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
+  .card.credit .qr { width: 96px; padding: 8px; }
+  .credit-text { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .credit .star { min-height: 36px; padding: 0 14px; margin-top: 4px; font-size: 13px; color: var(--text); }
+  .credit b { color: var(--text); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+  .swatch { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .dot { width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--border); }
+
+  main.portrait { max-width: 1100px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 40px; align-items: center; }
+  .portrait .player { flex: 0 1 400px; margin: 0 auto; }
+  .portrait .info { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+  .portrait h1 { font-size: clamp(30px, 5vw, 44px); }
+
+  main.landscape { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .landscape h1 { font-size: clamp(22px, 4vw, 28px); }
+  .landscape video { max-height: 80vh; }
+  .downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .bottom { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between; padding-top: 16px; border-top: 1px solid var(--border); }
+  .bottom .qr { width: 64px; padding: 5px; }
+</style>
+</head>
+<body>
+<main class="landscape">
+  <header class="stack center">
+    <span class="muted">影片做好了</span>
+    <h1>Maverick — Trust-first inbox operator</h1>
+    <span class="muted">Maverick Trust · 18 秒 · 9 幕 · 1280×720</span>
+  </header>
+  <div class="player"><video src="demo.mp4" autoplay loop muted playsinline controls></video></div>
+  <div class="downloads">
+    <section class="card stack gap-12">
+      <div class="stack"><b class="lg">MP4 影片</b><span class="muted sm">2.0 MB · 1280×720 · 適合社群、簡報、網站</span></div>
+      <a class="btn primary" href="demo.mp4" download>下載 demo.mp4</a>
+    </section>
+    <section class="card stack gap-12">
+      <div class="stack"><b class="lg">GIF 動圖</b><span class="muted sm">3.3 MB · 640 寬 · 放進 README 會自動播放</span></div>
+      <a class="btn" href="demo.gif" download>下載 demo.gif</a>
+    </section>
+  </div>
+  <div class="bottom"><section class="card credit" aria-label="make-demo-video">
+      <div class="qr" role="img" aria-label="github.com/muchuanhung/make-demo-video 的 QR code"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" shape-rendering="crispEdges"><path fill="#ffffff" d="M0 0h33v33H0z"/><path stroke="#000000" d="M0 0.5h7m2 0h1m1 0h3m2 0h6m1 0h1m2 0h7M0 1.5h1m5 0h1m2 0h2m2 0h3m1 0h1m2 0h3m3 0h1m5 0h1M0 2.5h1m1 0h3m1 0h1m1 0h1m1 0h1m2 0h1m2 0h3m1 0h3m3 0h1m1 0h3m1 0h1M0 3.5h1m1 0h3m1 0h1m1 0h1m1 0h2m2 0h1m1 0h1m3 0h1m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1M0 4.5h1m1 0h3m1 0h1m1 0h1m1 0h2m3 0h1m2 0h1m2 0h1m1 0h1m2 0h1m1 0h3m1 0h1M0 5.5h1m5 0h1m1 0h2m1 0h1m1 0h6m1 0h1m3 0h1m1 0h1m5 0h1M0 6.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M8 7.5h2m2 0h1m1 0h2m5 0h1M0 8.5h1m1 0h5m2 0h2m1 0h2m1 0h1m1 0h1m2 0h1m5 0h5M0 9.5h4m3 0h1m1 0h1m6 0h1m1 0h3m2 0h1m2 0h2m1 0h2m1 0h1M0 10.5h3m1 0h1m1 0h2m2 0h2m3 0h2m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1m1 0h2M0 11.5h2m6 0h1m2 0h2m1 0h3m3 0h3m1 0h2m2 0h4M5 12.5h3m1 0h1m5 0h1m2 0h2m1 0h1m1 0h3m1 0h3M2 13.5h2m4 0h2m1 0h2m1 0h4m2 0h1m2 0h1m2 0h1m4 0h2M0 14.5h1m1 0h2m2 0h1m1 0h1m3 0h1m5 0h2m2 0h1m2 0h2m2 0h1m1 0h1M1 15.5h1m1 0h2m5 0h1m2 0h1m2 0h1m1 0h4m2 0h3m2 0h2M6 16.5h1m1 0h5m1 0h1m1 0h2m1 0h1m2 0h4m1 0h2m3 0h1M0 17.5h1m2 0h3m1 0h1m1 0h4m1 0h1m1 0h2m1 0h2m2 0h1m2 0h2m1 0h2m1 0h1M1 18.5h1m2 0h1m1 0h2m1 0h1m1 0h2m1 0h2m1 0h1m2 0h1m1 0h1m1 0h5m1 0h2M4 19.5h1m5 0h1m2 0h1m1 0h1m1 0h4m4 0h7M2 20.5h3m1 0h1m2 0h1m1 0h1m1 0h2m1 0h1m2 0h4m1 0h1m2 0h3m1 0h2M0 21.5h1m1 0h2m1 0h1m5 0h1m1 0h3m2 0h1m2 0h1m1 0h1m2 0h1m2 0h2m1 0h1M0 22.5h1m3 0h1m1 0h3m2 0h2m1 0h3m3 0h1m3 0h2m1 0h1m1 0h3M0 23.5h1m1 0h4m1 0h1m1 0h1m1 0h1m2 0h2m5 0h3m1 0h2m3 0h1m1 0h1M0 24.5h1m1 0h1m2 0h2m1 0h3m1 0h1m1 0h2m1 0h1m4 0h1m1 0h5m2 0h2M8 25.5h1m3 0h3m1 0h1m1 0h2m1 0h1m1 0h2m3 0h1m1 0h1m1 0h1M0 26.5h7m3 0h1m2 0h3m2 0h1m1 0h2m1 0h2m1 0h1m1 0h1m1 0h2M0 27.5h1m5 0h1m1 0h3m1 0h3m1 0h1m3 0h5m3 0h5M0 28.5h1m1 0h3m1 0h1m1 0h3m3 0h1m3 0h2m1 0h1m2 0h6m1 0h2M0 29.5h1m1 0h3m1 0h1m1 0h4m3 0h2m3 0h1m1 0h4m2 0h2m2 0h1M0 30.5h1m1 0h3m1 0h1m1 0h1m2 0h2m5 0h2m2 0h1m3 0h2m1 0h2M0 31.5h1m5 0h1m2 0h2m1 0h1m1 0h1m1 0h1m2 0h5m1 0h2m1 0h3M0 32.5h7m1 0h2m7 0h1m1 0h1m2 0h4m1 0h1m3 0h1"/></svg>
+</div><div class="credit-text">
+      <span>用 <b>make-demo-video</b> 做的</span>
+      <span>有用的話點個星，我會很開心，讓下一個需要的人也找得到</span>
+      <a class="btn star" href="https://github.com/muchuanhung/make-demo-video">⭐ GitHub 點星</a>
+      </div>
+    </section></div>
+</main>
+<script>
+if (location.protocol === "file:") {
+  document.querySelectorAll("a[download]").forEach(function (a) {
+    a.href = new URL(a.getAttribute("href"), location.href).href;
+    a.removeAttribute("download");
+  });
+}
+</script>
+</body></html>

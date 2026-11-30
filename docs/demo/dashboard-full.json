@@ -1,0 +1,143 @@
+{
+ "url": "http://127.0.0.1:5173",
+ "width": 1280,
+ "height": 985,
+ "scale": 1,
+ "anchors": [
+  {
+   "text": "Maverick",
+   "y": 0.0178,
+   "box": [
+    78,
+    18,
+    63,
+    17
+   ]
+  },
+  {
+   "text": "Connect Google",
+   "y": 0.0183,
+   "box": [
+    957,
+    18,
+    135,
+    31
+   ],
+   "click": true
+  },
+  {
+   "text": "Act on what matters. Prove every decision",
+   "y": 0.1239,
+   "box": [
+    32,
+    116,
+    444,
+    111
+   ]
+  },
+  {
+   "text": "▶ Run unattended demo Pre-authorized fixed reply",
+   "y": 0.1853,
+   "box": [
+    807,
+    183,
+    251,
+    56
+   ],
+   "click": true
+  },
+  {
+   "text": "Run approval demo",
+   "y": 0.1853,
+   "box": [
+    1067,
+    183,
+    181,
+    56
+   ],
+   "click": true
+  },
+  {
+   "text": "Run unattended demo",
+   "y": 0.1975,
+   "box": [
+    863,
+    195,
+    178,
+    18
+   ]
+  },
+  {
+   "text": "Test hostile email",
+   "y": 0.2513,
+   "box": [
+    1081,
+    248,
+    167,
+    42
+   ],
+   "click": true
+  },
+  {
+   "text": "Valid local session and CSRF proof required",
+   "y": 0.3224,
+   "box": [
+    48,
+    331,
+    277,
+    16
+   ]
+  },
+  {
+   "text": "Recent runs",
+   "y": 0.4975,
+   "box": [
+    51,
+    490,
+    89,
+    18
+   ]
+  },
+  {
+   "text": "Execution trace",
+   "y": 0.4975,
+   "box": [
+    367,
+    490,
+    115,
+    18
+   ]
+  },
+  {
+   "text": "Control",
+   "y": 0.4975,
+   "box": [
+    957,
+    490,
+    55,
+    18
+   ]
+  },
+  {
+   "text": "Global kill switch",
+   "y": 0.8315,
+   "box": [
+    968,
+    819,
+    124,
+    18
+   ]
+  },
+  {
+   "text": "■ Halt everything",
+   "y": 0.8853,
+   "box": [
+    968,
+    872,
+    250,
+    35
+   ],
+   "click": true
+  }
+ ]
+}

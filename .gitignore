@@ -10,3 +10,7 @@ data/*.key
 coverage/
 *.log
 agentware-trap-pack.zip
+docs/demo/maverick-hackathon-final.mp4
+docs/demo/demo.mp4
+docs/demo/demo.gif
+video-edit/

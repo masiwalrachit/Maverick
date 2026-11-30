@@ -81,6 +81,23 @@ describe("bounded inbox workflow", () => {
     ).toBe(true);
   });
 
+  it("reconciles an existing demo event when model wording changes", async () => {
+    const firstId = run("autopilot");
+    await waitForRun(firstId, ["completed"]);
+    const alternateTitleExtractor: EmailExtractor = {
+      name: "test:alternate-title",
+      async extract(email) {
+        return { ...seededExtraction(email), eventTitle: "Interview" };
+      }
+    };
+    const secondId = run("autopilot", alternateTitleExtractor);
+    const second = await waitForRun(secondId, ["completed"]);
+    expect(second.status).toBe("completed");
+    expect(dashboardState().calendarEvents).toHaveLength(1);
+    expect(dashboardState().calendarEvents[0]?.title).toBe("Interview");
+    expect(verifyAuditChain(secondId)).toBe(true);
+  });
+
   it("ambiguous: blocks before any calendar or mail effect", async () => {
     const ambiguousExtractor: EmailExtractor = {
       name: "test:ambiguous",
