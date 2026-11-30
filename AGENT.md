@@ -1,4 +1,18 @@
-# Agent Architecture
+# Agent Specification
+
+| Field | Submission value |
+| --- | --- |
+| Track | Inbox & Calendar |
+| Entry point | `npm run judge` |
+| Model | Local Ollama `qwen3:8b` |
+| Model authority | Structured extraction and drafting only |
+| Authorization authority | Deterministic server-side policy |
+| Judge connectors | Mock-only, no external destination reachable |
+| API cost | $0 per judge run |
+
+For the component and trust-boundary diagrams, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Purpose
 
 The product is a trust-first inbox operator for working professionals and students. It reacts to actionable email or an authenticated chat command, extracts structured facts, proposes an action contract, applies deterministic policy, executes only authorized tools, verifies the result, and records a replayable audit trace.
 
