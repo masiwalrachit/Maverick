@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createRun, dashboardState, isHalted, resetJudgeDataForTests, updateRun } from "./db.js";
+import { createRun, dashboardState, getAuditEvents, isHalted, resetJudgeDataForTests, updateRun } from "./db.js";
 import { seededExtractor } from "./extractor.js";
 import {
   type InlineKeyboardMarkup,
@@ -344,6 +344,7 @@ describe("Telegram owner channel", () => {
   it("restores a persisted pending approval after the Telegram worker restarts", async () => {
     const runId = startRun("reschedule", { extractor: seededExtractor, stepDelayMs: 0 });
     await waitForStatus(runId, "waiting_approval");
+    expect(getAuditEvents(runId).some((event) => event.type === "approval.requested")).toBe(true);
     const transport = new FakeTelegram();
     const restartedController = new TelegramController(transport, "42");
     expect(await restartedController.recoverPendingApprovals()).toBe(1);

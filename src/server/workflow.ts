@@ -198,10 +198,10 @@ async function executeRun(
         }
       });
       saveContract(blocked);
+      appendAudit(runId, "run.blocked", { contractHash: blocked.hash, reasons: calendarDecision.reasons });
       updateRun(runId, "blocked", "Blocked by policy", {
         result: { reason: calendarDecision.reasons[0], contractHash: blocked.hash }
       });
-      appendAudit(runId, "run.blocked", { contractHash: blocked.hash, reasons: calendarDecision.reasons });
       return;
     }
 
@@ -296,6 +296,11 @@ async function executeRun(
     });
 
     if (sendDecision.authorization !== "standing_rule") {
+      appendAudit(runId, "approval.requested", {
+        contractId: emailContract.id,
+        contractHash: emailContract.hash,
+        exactMessage
+      });
       updateRun(runId, "waiting_approval", "Waiting for exact message approval", {
         result: {
           calendarUpdated: true,
@@ -304,30 +309,25 @@ async function executeRun(
           contractHash: emailContract.hash
         }
       });
-      appendAudit(runId, "approval.requested", {
-        contractId: emailContract.id,
-        contractHash: emailContract.hash,
-        exactMessage
-      });
       return;
     }
 
     await sendAuthorizedMessage(emailContract);
   } catch (error) {
     if (error instanceof CancelledError || isHalted() || (error instanceof Error && error.name === "AbortError")) {
-      updateRun(runId, "cancelled", "Cancelled before the next tool boundary");
       appendAudit(runId, "run.cancelled", {
         reason: error instanceof Error ? error.message : "Global kill switch activated"
       });
+      updateRun(runId, "cancelled", "Cancelled before the next tool boundary");
       return;
     }
     const message = error instanceof Error ? error.message : "Unknown workflow failure";
-    updateRun(runId, "failed", "Workflow failed", { error: message });
     appendAudit(runId, "run.failed", {
       errorType: error instanceof Error ? error.name : "UnknownError",
       error: message,
       failedClosed: true
     });
+    updateRun(runId, "failed", "Workflow failed", { error: message });
   } finally {
     const run = getRun(runId);
     if (run && TERMINAL.has(run.status)) {
@@ -404,10 +404,10 @@ async function sendAuthorizedMessage(contract: ActionContract): Promise<void> {
     provider: toolAdapter.name
   });
   appendAudit(current.runId, "tool.mail.verified", { idempotencyKey, verified: true });
+  appendAudit(current.runId, "run.completed", { verified: true, messageSent: sendResult.sent });
   updateRun(current.runId, "completed", "Completed and verified", {
     result: { calendarUpdated: true, messageSent: sendResult.sent, contractHash: current.hash }
   });
-  appendAudit(current.runId, "run.completed", { verified: true, messageSent: sendResult.sent });
   runStepDelays.delete(current.runId);
   releaseRunCancellation(current.runId);
 }
@@ -452,12 +452,12 @@ export function rejectContract(input: {
   }
   if (contract.hash !== input.contractHash) throw new Error("Decision did not match the exact contract hash");
   updateContractStatus(contract.id, "blocked");
-  updateRun(run.id, "cancelled", input.reason === "edit_requested" ? "Draft superseded for editing" : "Rejected by owner");
   appendAudit(run.id, "approval.rejected", {
     contractId: contract.id,
     contractHash: contract.hash,
     reason: input.reason
   });
+  updateRun(run.id, "cancelled", input.reason === "edit_requested" ? "Draft superseded for editing" : "Rejected by owner");
   releaseRunCancellation(run.id);
 }
 
@@ -477,19 +477,19 @@ export async function resumeApprovedContract(input: {
     await sendAuthorizedMessage(contract);
   } catch (error) {
     if (isHalted() || (error instanceof Error && error.name === "AbortError")) {
-      updateRun(run.id, "cancelled", "Cancelled by global kill switch");
       appendAudit(run.id, "run.cancelled", { reason: "Global kill switch interrupted approved send" });
+      updateRun(run.id, "cancelled", "Cancelled by global kill switch");
       releaseRunCancellation(run.id);
       throw error;
     }
     const message = error instanceof Error ? error.message : "Unknown approved-send failure";
-    updateRun(run.id, "failed", "Approved send failed", { error: message });
     appendAudit(run.id, "run.failed", {
       errorType: error instanceof Error ? error.name : "UnknownError",
       error: message,
       failedClosed: true,
       approvalPreserved: true
     });
+    updateRun(run.id, "failed", "Approved send failed", { error: message });
     releaseRunCancellation(run.id);
     throw error;
   }
