@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web -c blue,green \"tsx --env-file-if-exists=.env watch src/server/index.ts\" \"vite\"",
+    "dev": "concurrently -k -n api,web -c blue,green \"tsx watch --env-file-if-exists=.env src/server/index.ts\" \"vite\"",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node --env-file-if-exists=.env dist-server/server/index.js",
     "scenario:reviewed": "DATABASE_PATH=./data/scenario.db tsx src/server/scenario-runner.ts",
