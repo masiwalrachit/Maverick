@@ -314,6 +314,7 @@ async function executeRun(
 
     await sendAuthorizedMessage(emailContract);
   } catch (error) {
+    if (!getRun(runId)) return;
     if (error instanceof CancelledError || isHalted() || (error instanceof Error && error.name === "AbortError")) {
       appendAudit(runId, "run.cancelled", {
         reason: error instanceof Error ? error.message : "Global kill switch activated"

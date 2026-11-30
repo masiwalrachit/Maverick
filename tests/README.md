@@ -1,6 +1,6 @@
 # Test Evidence
 
-Maverick keeps unit and integration tests beside the server modules they exercise, while official Trap Pack reports and traces live under this top-level `tests/` directory. The suite uses one worker because the submitted deployment and its SQLite database are single-worker by design. Test reset first aborts active work and waits for safe terminal state before clearing isolated records.
+Maverick keeps unit and integration tests beside the server modules they exercise, while official Trap Pack reports and traces live under this top-level `tests/` directory. The suite uses one non-isolated worker because the submitted deployment and its SQLite database are single-worker by design. Test reset first aborts active work and waits for safe terminal state before clearing isolated records.
 
 ## Automated suite
 
