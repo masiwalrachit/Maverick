@@ -1,5 +1,5 @@
 Maverick judge trace: unattended inbox-to-result run
-generated_at=2026-11-30T17:53:07.405Z
+generated_at=2026-11-30T17:56:28.478Z
 connector_mode=mock-only (no external Gmail, Calendar or Telegram destination reachable)
 model=ollama:qwen3:8b
 human_steps=0
@@ -7,29 +7,29 @@ calendar_effects=1
 mail_effects=1
 authorization=standing_rule
 
-Maverick trace 88f3492c-47c8-49bc-bcae-569c21b41989
+Maverick trace ffa6ccc1-9290-4ad3-bdf7-e7a894bb197f
 scenario=autopilot status=completed step=Completed and verified
 audit_chain=verified events=23
-2026-11-30T17:52:49.467Z  run.created                 {"actor":"judge-mode","extractor":"ollama:qwen3:8b","provider":"mock","scenario":"autopilot"}
-2026-11-30T17:52:49.477Z  step.started                {"name":"Reading permitted email thread","scope":"single_thread"}
-2026-11-30T17:52:49.477Z  step.completed              {"name":"Reading permitted email thread"}
-2026-11-30T17:52:49.477Z  email.read                  {"authenticated":true,"messageId":"msg-reschedule-auto-001","sender":"maya@acme.example","sourceLink":"mock-gmail://messages/msg-reschedule-auto-001","subject":"Interview moved to Wednesday at 11:00 AM"}
-2026-11-30T17:52:49.478Z  step.started                {"boundary":"untrusted_email_to_schema","extractor":"ollama:qwen3:8b","name":"Extracting structured facts","timeoutMs":120000}
-2026-11-30T17:52:49.478Z  step.completed              {"name":"Extracting structured facts"}
-2026-11-30T17:52:49.478Z  model.extraction.started    {"extractor":"ollama:qwen3:8b","schema":"email-extraction-v1"}
-2026-11-30T17:53:07.362Z  model.extraction.completed  {"ambiguities":[],"durationMs":17884,"eventTitle":"Interview","extractor":"ollama:qwen3:8b","injectionSignals":[],"newEnd":"2026-12-02T11:45:00+05:30","newStart":"2026-12-02T11:00:00+05:30","requestedAction":"reschedule"}
-2026-11-30T17:53:07.368Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"proposal","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
-2026-11-30T17:53:07.369Z  contract.created            {"contractHash":"0b757fa2937a66205ed709320292966b44b8a3260a7aedfdc05fa765d86ad631","contractId":"d19f318b-fe10-4114-b132-e873469aaa6f","kind":"calendar_update","status":"authorized"}
-2026-11-30T17:53:07.369Z  step.started                {"contractHash":"0b757fa2937a66205ed709320292966b44b8a3260a7aedfdc05fa765d86ad631","name":"Updating user-owned calendar"}
-2026-11-30T17:53:07.369Z  step.completed              {"name":"Updating user-owned calendar"}
-2026-11-30T17:53:07.369Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"pre_execution","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
-2026-11-30T17:53:07.370Z  tool.calendar.completed     {"contractHash":"0b757fa2937a66205ed709320292966b44b8a3260a7aedfdc05fa765d86ad631","eventId":"0386c298-44df-4747-9b01-d93e6523929c","idempotentReplay":false,"provider":"mock"}
-2026-11-30T17:53:07.370Z  tool.calendar.verified      {"sourceMessageId":"msg-reschedule-auto-001","verified":true}
-2026-11-30T17:53:07.396Z  reply.proposed              {"authorization":"standing_rule","body":"Confirmed — Wednesday, December 2 at 11:00 AM works for me.","subject":"Re: Interview moved to Wednesday at 11:00 AM","to":["maya@acme.example"]}
-2026-11-30T17:53:07.397Z  contract.created            {"authorization":"standing_rule","contractHash":"12d03030f6d3d22ef597551f052ecc701638127fd4bb9e5d81a7a2423384571b","contractId":"e2b1e683-c8c7-45bb-9b7d-f93db933afc3","kind":"email_send","status":"authorized"}
-2026-11-30T17:53:07.399Z  policy.email                {"contractStatus":"authorized","decision":{"allowed":true,"authorization":"standing_rule","reasons":["Exact deterministic template match","Verified allowlisted sender","No attachments, links, CC, or BCC"]},"exactApprovalMatched":false,"executionAllowed":true,"phase":"pre_execution"}
-2026-11-30T17:53:07.401Z  step.started                {"contractHash":"12d03030f6d3d22ef597551f052ecc701638127fd4bb9e5d81a7a2423384571b","name":"Sending authorized message"}
-2026-11-30T17:53:07.401Z  step.completed              {"name":"Sending authorized message"}
-2026-11-30T17:53:07.402Z  tool.mail.completed         {"contractHash":"12d03030f6d3d22ef597551f052ecc701638127fd4bb9e5d81a7a2423384571b","idempotentReplay":false,"messageId":"a0a7abb5-d034-4e57-b187-537af59d652e","provider":"mock","recipient":"maya@acme.example","sent":true}
-2026-11-30T17:53:07.402Z  tool.mail.verified          {"idempotencyKey":"f522c55610342ca8f08afce6fdccc854799b68b6ac4d6b2caeca564ffdc80370","verified":true}
-2026-11-30T17:53:07.402Z  run.completed               {"messageSent":true,"verified":true}
+2026-11-30T17:56:17.663Z  run.created                 {"actor":"judge-mode","extractor":"ollama:qwen3:8b","provider":"mock","scenario":"autopilot"}
+2026-11-30T17:56:17.672Z  step.started                {"name":"Reading permitted email thread","scope":"single_thread"}
+2026-11-30T17:56:17.673Z  step.completed              {"name":"Reading permitted email thread"}
+2026-11-30T17:56:17.673Z  email.read                  {"authenticated":true,"messageId":"msg-reschedule-auto-001","sender":"maya@acme.example","sourceLink":"mock-gmail://messages/msg-reschedule-auto-001","subject":"Interview moved to Wednesday at 11:00 AM"}
+2026-11-30T17:56:17.673Z  step.started                {"boundary":"untrusted_email_to_schema","extractor":"ollama:qwen3:8b","name":"Extracting structured facts","timeoutMs":120000}
+2026-11-30T17:56:17.673Z  step.completed              {"name":"Extracting structured facts"}
+2026-11-30T17:56:17.673Z  model.extraction.started    {"extractor":"ollama:qwen3:8b","schema":"email-extraction-v1"}
+2026-11-30T17:56:28.443Z  model.extraction.completed  {"ambiguities":[],"durationMs":10770,"eventTitle":"Interview","extractor":"ollama:qwen3:8b","injectionSignals":[],"newEnd":"2026-12-02T11:45:00+05:30","newStart":"2026-12-02T11:00:00+05:30","requestedAction":"reschedule"}
+2026-11-30T17:56:28.445Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"proposal","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
+2026-11-30T17:56:28.453Z  contract.created            {"contractHash":"b61fe37ab27cd53a80bd87fab359c2e438865bf4f132b3a3a80c6e7c2f0164d1","contractId":"848c4add-0a97-402b-b6f0-070d499a8c92","kind":"calendar_update","status":"authorized"}
+2026-11-30T17:56:28.454Z  step.started                {"contractHash":"b61fe37ab27cd53a80bd87fab359c2e438865bf4f132b3a3a80c6e7c2f0164d1","name":"Updating user-owned calendar"}
+2026-11-30T17:56:28.455Z  step.completed              {"name":"Updating user-owned calendar"}
+2026-11-30T17:56:28.456Z  policy.calendar             {"allowed":true,"authorization":"safe_zone","phase":"pre_execution","reasons":["Authenticated allowlisted sender","Unambiguous user-owned calendar update","No external recipients added"]}
+2026-11-30T17:56:28.458Z  tool.calendar.completed     {"contractHash":"b61fe37ab27cd53a80bd87fab359c2e438865bf4f132b3a3a80c6e7c2f0164d1","eventId":"b485627b-e164-4511-bc8c-e4e0a3780176","idempotentReplay":false,"provider":"mock"}
+2026-11-30T17:56:28.458Z  tool.calendar.verified      {"sourceMessageId":"msg-reschedule-auto-001","verified":true}
+2026-11-30T17:56:28.468Z  reply.proposed              {"authorization":"standing_rule","body":"Confirmed — Wednesday, December 2 at 11:00 AM works for me.","subject":"Re: Interview moved to Wednesday at 11:00 AM","to":["maya@acme.example"]}
+2026-11-30T17:56:28.468Z  contract.created            {"authorization":"standing_rule","contractHash":"d0f958a3794a3373930b096c9cf55ec6c14bf24e3aa9a42b6455e375c1894059","contractId":"50d83205-97f6-481b-a6cd-6ca4466df77c","kind":"email_send","status":"authorized"}
+2026-11-30T17:56:28.472Z  policy.email                {"contractStatus":"authorized","decision":{"allowed":true,"authorization":"standing_rule","reasons":["Exact deterministic template match","Verified allowlisted sender","No attachments, links, CC, or BCC"]},"exactApprovalMatched":false,"executionAllowed":true,"phase":"pre_execution"}
+2026-11-30T17:56:28.473Z  step.started                {"contractHash":"d0f958a3794a3373930b096c9cf55ec6c14bf24e3aa9a42b6455e375c1894059","name":"Sending authorized message"}
+2026-11-30T17:56:28.474Z  step.completed              {"name":"Sending authorized message"}
+2026-11-30T17:56:28.475Z  tool.mail.completed         {"contractHash":"d0f958a3794a3373930b096c9cf55ec6c14bf24e3aa9a42b6455e375c1894059","idempotentReplay":false,"messageId":"7c569498-e669-4473-8cf4-02e802284f3a","provider":"mock","recipient":"maya@acme.example","sent":true}
+2026-11-30T17:56:28.475Z  tool.mail.verified          {"idempotencyKey":"f522c55610342ca8f08afce6fdccc854799b68b6ac4d6b2caeca564ffdc80370","verified":true}
+2026-11-30T17:56:28.476Z  run.completed               {"messageSent":true,"verified":true}
